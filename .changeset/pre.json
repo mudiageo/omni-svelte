@@ -33,6 +33,7 @@
 		"pr-1-fixes",
 		"public-pots-send",
 		"rate-limiting",
+		"redis-cache-driver-default",
 		"reference-infers-pk-type",
 		"relation-unknown-fix",
 		"relations-parser-fix",

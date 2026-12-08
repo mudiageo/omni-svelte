@@ -1,5 +1,11 @@
 # omni-svelte
 
+## 0.3.0-next.9
+
+### Patch Changes
+
+- fix: register and export the Redis cache driver by default ([#88](https://github.com/mudiageo/omni-svelte/pull/88))
+
 ## 0.3.0-next.8
 
 ### Minor Changes
