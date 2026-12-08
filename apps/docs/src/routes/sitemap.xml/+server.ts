@@ -1,11 +1,14 @@
 import type { RequestHandler } from './$types.js';
+import { SITE_URL } from '$app/env/public';
 import { docs as allDocs, blog as allPosts } from '$velite/index.js';
 import { siteConfig } from '#lib/config.js';
 
 export const prerender = true;
 
-export const GET: RequestHandler = async () => {
-	const baseUrl = siteConfig.url;
+export const GET: RequestHandler = async ({ url }) => {
+	const origin =
+		url.origin.startsWith('http') && !url.origin.includes('sveltekit-prerender') ? url.origin : '';
+	const baseUrl = (SITE_URL || origin || siteConfig.url).replace(/\/$/, '');
 
 	const staticPages = [
 		{ loc: '', changefreq: 'daily', priority: '1.0' },
