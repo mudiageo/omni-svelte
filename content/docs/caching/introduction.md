@@ -7,7 +7,7 @@ order: 1
 
 # Caching
 
-OmniSvelte provides a unified caching and locking layer with pluggable drivers (`memory`, `redis`, `null`, `array`).
+OmniSvelte provides a unified caching and locking layer with pluggable drivers (`memory`, `redis`, `null`, `array`). The `memory` and `redis` drivers are registered by default.
 
 ## Configuration
 
@@ -91,10 +91,13 @@ const ran = await cache.lock('nightly:prune', { ttl: 60 }).attempt(async () => {
 
 ## Custom Drivers
 
-You can create your own cache drivers by implementing the `CacheStore` interface and registering them on the global `cache` manager:
+You can create your own cache drivers by implementing the `CacheStore` interface and registering them on the global `cache` manager. Built-in drivers like `RedisCacheStore` are also exported from `omni-svelte/cache` when you need manual wiring.
 
 ```ts
-import { cache, defineCacheDriver } from '$omni/cache';
+import { cache, defineCacheDriver, RedisCacheStore } from 'omni-svelte/cache';
+
+// Manual wiring (optional — `redis` is already registered by default)
+cache.extend('redis', (config) => new RedisCacheStore(config));
 
 const myCustomDriver = defineCacheDriver((config) => {
 	return new CustomCacheStore(config);

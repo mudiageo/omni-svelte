@@ -15,12 +15,16 @@ export interface RedisCacheConfig extends RedisOptions {
 export class RedisCacheStore implements CacheStore {
 	private client: Redis;
 
-	constructor(config: RedisCacheConfig) {
+	constructor(config: RedisCacheConfig = {}) {
 		if (config.url) {
 			this.client = new Redis(config.url, config);
 		} else {
 			this.client = new Redis(config);
 		}
+	}
+
+	private tagKey(tag: string) {
+		return `tag:${tag}:keys`;
 	}
 
 	private serialize(value: any): string {
@@ -129,23 +133,23 @@ export class RedisCacheStore implements CacheStore {
 				// Track the key in Redis Sets for each tag
 				const pipeline = this.client.pipeline();
 				for (const tag of tags) {
-					pipeline.sadd(`tag:${tag}:keys`, key);
+					pipeline.sadd(this.tagKey(tag), key);
 				}
 				await pipeline.exec();
 			},
 			flush: async () => {
-				const pipeline = this.client.pipeline();
 				for (const tag of tags) {
-					const tagSetKey = `tag:${tag}:keys`;
+					const tagSetKey = this.tagKey(tag);
 					// Get all keys associated with this tag
 					const keys = await this.client.smembers(tagSetKey);
+					const pipeline = this.client.pipeline();
 					if (keys.length > 0) {
 						pipeline.del(...keys);
 					}
 					// Delete the tag index itself
 					pipeline.del(tagSetKey);
+					await pipeline.exec();
 				}
-				await pipeline.exec();
 			}
 		};
 	}
