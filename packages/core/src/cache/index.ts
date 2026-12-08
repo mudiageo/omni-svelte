@@ -1,4 +1,5 @@
 import { MemoryCacheStore } from './drivers/memory.js';
+import { RedisCacheStore } from './drivers/redis.js';
 import type {
 	CacheStore,
 	CacheOptions,
@@ -10,6 +11,7 @@ import type {
 
 export * from './types.js';
 export * from './drivers/memory.js';
+export * from './drivers/redis.js';
 
 class PrefixWrapperStore implements CacheStore {
 	constructor(
@@ -225,6 +227,7 @@ export class CacheManager implements CacheStore {
 export const cache = new CacheManager();
 
 cache.extend('memory', () => new MemoryCacheStore());
+cache.extend('redis', (config) => new RedisCacheStore(config as any));
 
 /**
  * Helper to define a typed custom cache driver factory.
