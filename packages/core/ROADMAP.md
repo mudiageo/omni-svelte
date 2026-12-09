@@ -35,19 +35,19 @@ Before planning new work, here's what direct inspection of `feat/omni-cli` confi
 
 Most features below are combinations of a small set of building blocks. Get these right once and everything downstream gets cheaper.
 
-| Code     | Primitive                                                                                         | Status | Notes                                                                          |
-| -------- | ------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------ |
-| `RF`     | SvelteKit Remote Functions (`query`, `form`, `command`, `prerender`, `query.live`, `query.batch`) | ✅     | Integrated in v0.2 via `resource()`, `formSchema()`, and `fromURL()` helpers   |
-| `MODEL`  | `Model` ActiveRecord base class + `QueryBuilder`                                                  | ✅     | Solid foundation; most new ORM features extend this                            |
-| `HOOKS`  | Model lifecycle hooks (`creating`/`created`/`updating`/`updated`)                                 | ✅     | Underused — currently no consumer wires anything real into them                |
-| `SCHEMA` | `defineSchema`/`fields()` + generators (Drizzle, Zod, model)                                      | ✅     | Single source of truth; should feed forms, docs, and SDKs, not just the DB     |
-| `PLUGIN` | `OmniPlugin` lifecycle interface                                                                  | 🔧     | Needs the missing `types.ts` before anything else can build on it              |
-| `VITE`   | Vite plugin codegen/HMR pipeline                                                                  | ✅     | Where most "magic" auto-wiring already happens                                 |
-| `AUTH`   | Better-Auth integration + generated schema/client                                                 | ✅     | Currently client-reactivity is faked via a `Proxy`; should eventually use `RF` |
-| `EVENT`  | In-memory event bus (`on`/`off`/emit)                                                             | ✅     | No persistence, no queued/retryable listeners                                  |
-| `CACHE`  | Cache abstraction (`get`/`set`/`remember`)                                                        | 🟡     | Memory driver only                                                             |
-| `QUEUE`  | Queue abstraction (jobs, options)                                                                 | 🟡     | Memory driver only, no real worker loop                                        |
-| `CLI`    | Commander-based CLI (`omni`)                                                                      | ✅     | Strong skeleton; several subcommands are stubs                                 |
+| Code     | Primitive                                                                                         | Status | Notes                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------- |
+| `RF`     | SvelteKit Remote Functions (`query`, `form`, `command`, `prerender`, `query.live`, `query.batch`) | ✅     | Integrated in v0.2 via `resource()`, `formSchema()`, and `fromURL()` helpers                 |
+| `MODEL`  | `Model` ActiveRecord base class + `QueryBuilder`                                                  | ✅     | Solid foundation; most new ORM features extend this                                          |
+| `HOOKS`  | Model lifecycle hooks (`creating`/`created`/`updating`/`updated`)                                 | ✅     | Underused — currently no consumer wires anything real into them                              |
+| `SCHEMA` | `defineSchema`/`fields()` + generators (Drizzle, Zod, model)                                      | ✅     | Single source of truth; should feed forms, docs, and SDKs, not just the DB                   |
+| `PLUGIN` | `OmniPlugin` lifecycle interface                                                                  | 🔧     | Needs the missing `types.ts` before anything else can build on it                            |
+| `VITE`   | Vite plugin codegen/HMR pipeline                                                                  | ✅     | Where most "magic" auto-wiring already happens                                               |
+| `AUTH`   | Better-Auth integration + generated schema/client                                                 | ✅     | Currently client-reactivity is faked via a `Proxy`; should eventually use `RF`               |
+| `EVENT`  | In-memory event bus (`on`/`off`/emit)                                                             | ✅     | No persistence, no queued/retryable listeners                                                |
+| `CACHE`  | Cache abstraction (`get`/`set`/`remember`)                                                        | ✅     | Named-store manager, memory + Redis drivers, tags/locks/remember/TTL; wired as `$omni/cache` |
+| `QUEUE`  | Queue abstraction (jobs, options)                                                                 | 🟡     | Memory driver only, no real worker loop                                                      |
+| `CLI`    | Commander-based CLI (`omni`)                                                                      | ✅     | Strong skeleton; several subcommands are stubs                                               |
 
 ---
 
@@ -55,15 +55,15 @@ Most features below are combinations of a small set of building blocks. Get thes
 
 ### A. Core ORM & Data Layer
 
-| Feature                                                                               | Status                | Value  | Effort | Primitives        | Unlocks                                                                     |
-| ------------------------------------------------------------------------------------- | --------------------- | ------ | ------ | ----------------- | --------------------------------------------------------------------------- |
-| ActiveRecord `Model` + relationships (`hasMany`/`belongsTo`/`hasOne`/`belongsToMany`) | ✅                    | —      | —      | `MODEL`           | Everything else in this table                                               |
-| `createFactory` helper (functional model factories)                                   | ⬜ _(in old roadmap)_ | High   | M      | `MODEL`, `SCHEMA` | Seeding, realistic demo data, test fixtures                                 |
-| Relationship definitions inside `defineSchema` (auto-`with()` loaders)                | ⬜ _(in old roadmap)_ | Medium | M      | `SCHEMA`, `MODEL` | Removes manual relationship boilerplate per model                           |
-| Soft-delete query scopes (`withTrashed()`/`onlyTrashed()`, excluded by default)       | 🆕                    | High   | S      | `MODEL`           | Safe-by-default deletes; undo/trash UIs                                     |
-| Pagination helpers (offset + cursor) on `QueryBuilder`                                | 🆕                    | High   | M      | `MODEL`           | Infinite scroll, admin tables, API pagination without hand-rolled SQL       |
-| DB transactions API (`Model.transaction(async trx => ...)`)                           | 🆕                    | High   | M      | `MODEL`           | Multi-step writes (e.g. payment + order creation) that can't partially fail |
-| Query scopes/macros (reusable named filters, e.g. `published()`)                      | 🆕                    | Medium | S      | `MODEL`           | Composable, named business queries instead of repeated `.where()` chains    |
+| Feature                                                                               | Status                | Value  | Effort | Primitives        | Unlocks                                                                                               |
+| ------------------------------------------------------------------------------------- | --------------------- | ------ | ------ | ----------------- | ----------------------------------------------------------------------------------------------------- |
+| ActiveRecord `Model` + relationships (`hasMany`/`belongsTo`/`hasOne`/`belongsToMany`) | ✅                    | —      | —      | `MODEL`           | Everything else in this table                                                                         |
+| Factory primitive (`Factory` / `Faker`)                                               | 🟡 _(partial)_        | High   | M      | `MODEL`, `SCHEMA` | Seeding/test-data base exists; ergonomic `createFactory`/schema-aware factories still pending         |
+| Relationship definitions inside `defineSchema` (auto-`with()` loaders)                | ⬜ _(in old roadmap)_ | Medium | M      | `SCHEMA`, `MODEL` | Removes manual relationship boilerplate per model                                                     |
+| Soft-delete query scopes (`withTrashed()`/`onlyTrashed()`, excluded by default)       | 🟡 _(partial)_        | High   | S      | `MODEL`           | `softDeletes` config + `deleted_at` handling exist; query scopes/default exclusion not implemented    |
+| Pagination helpers (offset + cursor) on `QueryBuilder`                                | 🟡 _(partial)_        | High   | M      | `MODEL`           | Offset `paginate()` exists; cursor pagination not implemented                                         |
+| DB transactions API (`Model.transaction(async trx => ...)`)                           | 🟡 _(partial)_        | High   | M      | `MODEL`           | `db.transaction()` / `withTransaction()` exist; `Model.transaction()` convenience API not implemented |
+| Query scopes/macros (reusable named filters, e.g. `published()`)                      | ⬜                    | Medium | S      | `MODEL`           | Composable, named business queries instead of repeated `.where()` chains                              |
 
 ### B. Remote Functions Integration (the API layer)
 
@@ -79,14 +79,14 @@ Most features below are combinations of a small set of building blocks. Get thes
 
 ### C. Auth & Authorization
 
-| Feature                                                                                                | Status                | Value  | Effort | Primitives      | Unlocks                                                                              |
-| ------------------------------------------------------------------------------------------------------ | --------------------- | ------ | ------ | --------------- | ------------------------------------------------------------------------------------ |
-| Better-Auth integration + generated config                                                             | ✅                    | —      | —      | `AUTH`          | Sessions, social login, etc. (already works)                                         |
-| Auth Schema Integration (`auth.*` references, read-only models, inverse relations, `additionalFields`) | ✅                    | High   | M      | `AUTH`, `MODEL` | Seamless foreign keys to Better Auth tables, single Drizzle migration stream         |
-| Policy/permissions layer (`can(user, 'update', post)`, RBAC)                                           | 🆕                    | High   | L      | `AUTH`, `MODEL` | Real authorization, not just authentication — required for almost any multi-user app |
-| Rate limiting middleware (global + per remote function)                                                | 🆕                    | High   | M      | `RF`, `AUTH`    | Abuse protection for public forms/commands without per-route hand-wiring             |
-| Schema-per-tenant isolation                                                                            | ⬜ _(in old roadmap)_ | Medium | XL     | `MODEL`, `AUTH` | SaaS apps with hard tenant data isolation                                            |
-| Row-level multi-tenancy + tenant resolver middleware                                                   | ⬜ _(in old roadmap)_ | High   | L      | `MODEL`, `AUTH` | SaaS apps with shared-schema tenancy (cheaper to run than schema-per-tenant)         |
+| Feature                                                                                                | Status                | Value  | Effort | Primitives            | Unlocks                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------ | --------------------- | ------ | ------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Better-Auth integration + generated config                                                             | ✅                    | —      | —      | `AUTH`                | Sessions, social login, etc. (already works)                                                                                               |
+| Auth Schema Integration (`auth.*` references, read-only models, inverse relations, `additionalFields`) | ✅                    | High   | M      | `AUTH`, `MODEL`       | Seamless foreign keys to Better Auth tables, single Drizzle migration stream                                                               |
+| Policy/permissions layer (`definePolicy`, `can`, `authorize`, `ForbiddenError`)                        | ✅                    | High   | S      | `AUTH`, `MODEL`       | Typed authorization primitives; richer RBAC helpers can be layered on                                                                      |
+| Rate limiting middleware (global + per remote function)                                                | 🟡                    | High   | M      | `RF`, `AUTH`, `CACHE` | Global hook + `rateLimit()` wrapper implemented (fixed-window, cache-backed); per-remote declarative option / richer algorithms still open |
+| Schema-per-tenant isolation                                                                            | ⬜ _(in old roadmap)_ | Medium | XL     | `MODEL`, `AUTH`       | SaaS apps with hard tenant data isolation                                                                                                  |
+| Row-level multi-tenancy + tenant resolver middleware                                                   | ⬜ _(in old roadmap)_ | High   | L      | `MODEL`, `AUTH`       | SaaS apps with shared-schema tenancy (cheaper to run than schema-per-tenant)                                                               |
 
 ### D. Realtime & Live Data
 
@@ -98,13 +98,14 @@ Most features below are combinations of a small set of building blocks. Get thes
 
 ### E. Caching
 
-| Feature                                                                  | Status                | Value                 | Effort | Primitives    | Unlocks                                                                                                |
-| ------------------------------------------------------------------------ | --------------------- | --------------------- | ------ | ------------- | ------------------------------------------------------------------------------------------------------ |
-| In-memory cache driver                                                   | ✅                    | —                     | —      | `CACHE`       | Works today, not production-durable                                                                    |
-| Redis cache driver + model-level invalidation                            | ⬜ _(in old roadmap)_ | High                  | M      | `CACHE`       | Multi-instance deployments, durable caching                                                            |
-| `omni cache:clear                                                        | stats` commands       | ⬜ _(in old roadmap)_ | Low    | S             | `CLI`, `CACHE`                                                                                         | Operational visibility/control |
-| `remember()` as a server-side TTL layer on top of remote `query` dedup   | 🆕                    | Medium                | S      | `RF`, `CACHE` | Cheap caching for expensive queries without bespoke per-query logic                                    |
-| HTTP-level cache headers / stale-while-revalidate on `prerender`/`query` | 🆕                    | Medium                | M      | `RF`          | CDN/edge caching distinct from the in-process Redis layer — much cheaper at scale for read-heavy pages |
+| Feature                                                                  | Status                | Value  | Effort | Primitives             | Unlocks                                                                                                |
+| ------------------------------------------------------------------------ | --------------------- | ------ | ------ | ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| Cache manager API (named stores, tags, locks, remember/TTL, namespace)   | ✅                    | High   | M      | `CACHE`                | Unified caching primitive used by rate limiting and app code via `$omni/cache`                         |
+| In-memory cache driver                                                   | ✅                    | —      | —      | `CACHE`                | Works today, default store                                                                             |
+| Redis cache driver                                                       | ✅                    | High   | S      | `CACHE`                | Driver exists (`ioredis`) and is registered/exported by default; manual `extend()` wiring also works   |
+| `omni cache:clear \| stats` commands                                     | ⬜ _(in old roadmap)_ | Low    | S      | `CLI`, `CACHE`         | Operational visibility/control                                                                         |
+| Model-level cache invalidation / `remember()` on top of remote `query`   | ⬜                    | Medium | M      | `RF`, `CACHE`, `MODEL` | Cheap caching for expensive queries without bespoke per-query logic                                    |
+| HTTP-level cache headers / stale-while-revalidate on `prerender`/`query` | 🆕                    | Medium | M      | `RF`                   | CDN/edge caching distinct from the in-process Redis layer — much cheaper at scale for read-heavy pages |
 
 ### F. Background Jobs & Scheduling
 
@@ -237,21 +238,21 @@ Most features below are combinations of a small set of building blocks. Get thes
 
 Estimates assume continued **part-time, largely solo** development alongside coursework and competitions — treat dates as relative pacing, not commitments. Each version keeps the original roadmap's scope and folds in this conversation's additions where they belong.
 
-| Version                                    | Theme     | Target          | Headline additions from this conversation                                                                                                                            |
-| ------------------------------------------ | --------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **v0.1 — Foundation**                      | _Done_    | —               | (no change — already shipped)                                                                                                                                        |
-| **v0.2 — CLI & Remote Functions**          | _Done_    | Q3 2026         | `resource(Model)`, `formSchema()`, `fromURL()`, `getModel()`, `omni generate remote`, CLI revamp, config migration to `vite.config.ts`                               |
-| **v0.3 — UI & Forms**                      | Next      | Q4 2026         | `omni generate resource` full CRUD UI scaffold, shadcn-svelte integration, accessible form components                                                                |
-| **v0.4 — Realtime, Email & Caching**       | Planned   | Q4 2026–Q1 2027 | Auth session via `query.live`, `query.live` as the lightweight realtime primitive; `remember()`-on-`query` caching                                                   |
-| **v0.5 — Jobs, Storage & Monitoring**      | Planned   | Q1 2027         | Notification persistence + live feed, dev inspector, feature flags                                                                                                   |
-| **v0.6 — Payments & Multi-tenancy**        | Planned   | Q2 2027         | Paystack/Flutterwave plugins, generic webhooks module, RBAC/policy layer                                                                                             |
-| **v0.7 — Deployment & Docs**               | Planned   | Q2 2027         | SEO automation, public API/SDK generator, HTTP cache headers                                                                                                         |
-| **v0.8 — Plugin Ecosystem**                | Planned   | Q3 2027         | **Fix `OmniPlugin` import bug first** (blocks everything); plugin-contributed remote functions                                                                       |
-| **v0.9 — Hardening & Quality** 🆕          | New phase | Q3–Q4 2027      | Soft-delete scopes, pagination, transactions API, query scopes, rate limiting, i18n, audit trails, testing toolkit (fake drivers, seeded DB, remote-fn test harness) |
-| **v1.0 — Production Ready**                | Planned   | Q4 2027         | (unchanged scope — stability, docs, migration guides, flagship apps)                                                                                                 |
-| **v1.1 — AI & Intelligence Layer** 🆕      | New phase | 2028            | Vector/embedding columns, `defineAgent()`, RAG helper                                                                                                                |
-| **v1.2 — Local-First & Cross-Platform** 🆕 | New phase | 2028            | `defineLocalModel()`, Tauri/Capacitor scaffolding                                                                                                                    |
-| **v1.3 — Global Business Primitives** 🆕   | New phase | 2028+           | `Money` type, `defineWorkflow()`, African SMS gateways, Nigerian ID/phone validation                                                                                 |
+| Version                                    | Theme     | Target          | Headline additions from this conversation                                                                                                                                                                                            |
+| ------------------------------------------ | --------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **v0.1 — Foundation**                      | _Done_    | —               | (no change — already shipped)                                                                                                                                                                                                        |
+| **v0.2 — CLI & Remote Functions**          | _Done_    | Q3 2026         | `resource(Model)`, `formSchema()`, `fromURL()`, `getModel()`, `omni generate remote`, CLI revamp, config migration to `vite.config.ts`                                                                                               |
+| **v0.3 — Auth, Core Services & ORM**       | Next      | Q4 2026         | Auth schema integration + typed policies + rate limiting; cache manager (memory/Redis, tags/locks/remember); ORM hardening (partial: paginate/factory/tx/soft-delete foundations); mail/events/queue/storage/notifications scaffolds |
+| **v0.4 — Realtime, Email & Caching**       | Planned   | Q4 2026–Q1 2027 | Auth session via `query.live`, `query.live` as the lightweight realtime primitive; `remember()`-on-`query` caching                                                                                                                   |
+| **v0.5 — Jobs, Storage & Monitoring**      | Planned   | Q1 2027         | Notification persistence + live feed, dev inspector, feature flags                                                                                                                                                                   |
+| **v0.6 — Payments & Multi-tenancy**        | Planned   | Q2 2027         | Paystack/Flutterwave plugins, generic webhooks module, RBAC/policy layer                                                                                                                                                             |
+| **v0.7 — Deployment & Docs**               | Planned   | Q2 2027         | SEO automation, public API/SDK generator, HTTP cache headers                                                                                                                                                                         |
+| **v0.8 — Plugin Ecosystem**                | Planned   | Q3 2027         | **Fix `OmniPlugin` import bug first** (blocks everything); plugin-contributed remote functions                                                                                                                                       |
+| **v0.9 — Hardening & Quality** 🆕          | New phase | Q3–Q4 2027      | Soft-delete scopes, pagination, transactions API, query scopes, rate limiting, i18n, audit trails, testing toolkit (fake drivers, seeded DB, remote-fn test harness)                                                                 |
+| **v1.0 — Production Ready**                | Planned   | Q4 2027         | (unchanged scope — stability, docs, migration guides, flagship apps)                                                                                                                                                                 |
+| **v1.1 — AI & Intelligence Layer** 🆕      | New phase | 2028            | Vector/embedding columns, `defineAgent()`, RAG helper                                                                                                                                                                                |
+| **v1.2 — Local-First & Cross-Platform** 🆕 | New phase | 2028            | `defineLocalModel()`, Tauri/Capacitor scaffolding                                                                                                                                                                                    |
+| **v1.3 — Global Business Primitives** 🆕   | New phase | 2028+           | `Money` type, `defineWorkflow()`, African SMS gateways, Nigerian ID/phone validation                                                                                                                                                 |
 
 ---
 
