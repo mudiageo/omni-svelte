@@ -204,6 +204,12 @@
 
 - fix: allow AST and Regex parsers to statically parse fluent field.* and relation.* APIs correctly and ignore comments ([#47](https://github.com/mudiageo/omni-svelte/pull/47))
 
+## 0.2.3
+
+### Patch Changes
+
+- fix: inject relationships and declaration merging into generated models ([#59](https://github.com/mudiageo/omni-svelte/pull/59))
+
 ## 0.2.2
 
 ### Patch Changes
