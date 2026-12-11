@@ -1,6 +1,6 @@
 {
 	"name": "omni-svelte",
-	"version": "0.2.3",
+	"version": "0.3.0",
 	"license": "MIT",
 	"repository": {
 		"type": "git",
@@ -19,16 +19,16 @@
 		"fullstack"
 	],
 	"scripts": {
-		"dev": "vite dev",
-		"build": "vite build && pnpm run prepack",
-		"preview": "vite preview",
+		"dev": "vp dev",
+		"build": "vp build && pnpm run prepack",
+		"preview": "vp preview",
 		"prepare": "svelte-kit sync || echo ''",
 		"prepack": "svelte-kit sync && svelte-package -i ./src && publint",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"format": "prettier --write .",
-		"lint": "prettier --check . && oxlint .",
-		"test:unit": "vitest",
+		"format": "vp fmt .",
+		"lint": "vp fmt --check . && vp lint .",
+		"test:unit": "vp test",
 		"test": "pnpm run test:unit -- --run"
 	},
 	"files": [
@@ -118,6 +118,11 @@
 		},
 		"./remote": {
 			"types": "./dist/remote/index.d.ts",
+			"browser": {
+				"types": "./dist/remote/index.d.ts",
+				"svelte": "./dist/remote/url-params.js",
+				"default": "./dist/remote/url-params.js"
+			},
 			"svelte": "./dist/remote/index.js",
 			"default": "./dist/remote/index.js"
 		},
@@ -125,6 +130,26 @@
 			"types": "./dist/utils/index.d.ts",
 			"svelte": "./dist/utils/index.js",
 			"default": "./dist/utils/index.js"
+		},
+		"./drizzle/kit": {
+			"types": "./dist/drizzle/kit.d.ts",
+			"svelte": "./dist/drizzle/kit.js",
+			"default": "./dist/drizzle/kit.js"
+		},
+		"./drizzle/pg": {
+			"types": "./dist/drizzle/pg.d.ts",
+			"svelte": "./dist/drizzle/pg.js",
+			"default": "./dist/drizzle/pg.js"
+		},
+		"./drizzle/mysql": {
+			"types": "./dist/drizzle/mysql.d.ts",
+			"svelte": "./dist/drizzle/mysql.js",
+			"default": "./dist/drizzle/mysql.js"
+		},
+		"./drizzle/sqlite": {
+			"types": "./dist/drizzle/sqlite.d.ts",
+			"svelte": "./dist/drizzle/sqlite.js",
+			"default": "./dist/drizzle/sqlite.js"
 		}
 	},
 	"peerDependencies": {
@@ -132,50 +157,43 @@
 		"svelte": "^5.0.0"
 	},
 	"devDependencies": {
-		"@eslint/compat": "^2.0.2",
-		"@eslint/js": "^9.39.2",
 		"@omni-svelte/shared": "workspace:*",
-		"@sveltejs/adapter-auto": "^6.0.0",
-		"@sveltejs/kit": "^3.0.0-next.12",
-		"@sveltejs/package": "^2.0.0",
+		"@sveltejs/adapter-auto": "^8.0.0",
+		"@sveltejs/kit": "^3.0.0",
+		"@sveltejs/package": "^3.0.0",
 		"@sveltejs/vite-plugin-svelte": "^7.2.0",
 		"@tailwindcss/forms": "^0.5.9",
 		"@tailwindcss/typography": "^0.5.15",
 		"@tailwindcss/vite": "^4.0.0",
 		"@types/node": "^24",
-		"@vitest/browser": "^3.2.3",
-		"@vitest/browser-playwright": "^4.0.18",
-		"drizzle-kit": "^0.31.6",
-		"eslint": "^9.39.2",
-		"eslint-config-prettier": "^10.1.8",
-		"eslint-plugin-svelte": "^3.14.0",
+		"@vitest/browser-playwright": "catalog:",
 		"globals": "^17.3.0",
-		"oxlint": "^1.51.0",
 		"playwright": "^1.58.2",
-		"prettier": "^3.8.1",
-		"prettier-plugin-svelte": "^3.4.1",
-		"prettier-plugin-tailwindcss": "^0.7.2",
 		"publint": "^0.3.2",
-		"svelte": "^5.56.7",
-		"svelte-check": "^4.0.0",
+		"svelte": "^5.57.1",
+		"svelte-check": "^4.7.5",
 		"tailwindcss": "^4.0.0",
-		"typescript": "^5.0.0",
-		"typescript-eslint": "^8.54.0",
-		"vite": "^8.1.5",
+		"typescript": "^6.0.0",
+		"vite": "catalog:",
 		"vite-plugin-inspect": "^11.3.0",
-		"vitest": "^4.0.18",
+		"vitest": "catalog:",
 		"vitest-browser-svelte": "^2.0.2",
-		"zod": "^4.0.5"
+		"zod": "^4.0.5",
+		"vite-plus": "catalog:"
 	},
 	"dependencies": {
 		"@better-auth/cli": "^1.3.27",
 		"@clack/prompts": "^1.5.0",
+		"@sveltejs/sv-utils": "^1.0.2",
 		"better-auth": "^1.4.4",
 		"chokidar": "^4.0.3",
 		"commander": "^14.0.2",
-		"drizzle-orm": "^0.40.0",
+		"drizzle-kit": "1.0.0-rc.4",
+		"drizzle-orm": "1.0.0-rc.4",
+		"empathic": "^2.1.0",
 		"execa": "^9.6.1",
 		"glob": "^11.0.3",
+		"ioredis": "^6.0.0",
 		"package-manager-detector": "^1.6.0",
 		"picocolors": "^1.1.1",
 		"postgres": "^3.4.5",
@@ -183,5 +201,9 @@
 	},
 	"publishConfig": {
 		"access": "public"
+	},
+	"imports": {
+		"#lib": "./src/lib/index.js",
+		"#lib/*": "./src/lib/*"
 	}
 }

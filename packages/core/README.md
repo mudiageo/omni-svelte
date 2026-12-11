@@ -92,22 +92,22 @@ import { defineConfig } from 'vite';
 import { omniSvelte } from 'omni-svelte/vite';
 
 export default defineConfig({
-  plugins: [
-    omniSvelte({
-      database: {
-        enabled: true,
-        connection: { url: process.env.DATABASE_URL }
-      },
-      auth: {
-        enabled: true,
-        secret: process.env.BETTER_AUTH_SECRET,
-        emailAndPassword: { enabled: true }
-      },
-      kit: {
-        // SvelteKit options go here
-      }
-    })
-  ]
+	plugins: [
+		omniSvelte({
+			database: {
+				enabled: true,
+				connection: { url: process.env.DATABASE_URL }
+			},
+			auth: {
+				enabled: true,
+				secret: process.env.BETTER_AUTH_SECRET,
+				emailAndPassword: { enabled: true }
+			},
+			kit: {
+				// SvelteKit options go here
+			}
+		})
+	]
 });
 ```
 
@@ -129,9 +129,9 @@ omni-svelte injects virtual modules and path aliases for all generated code. No 
 
 ```ts
 // Before omni-svelte
-import { db } from '$lib/server/database';
-import { auth } from '$lib/server/auth';
-import { users } from '$lib/db/schema';
+import { db } from '#lib/server/database';
+import { auth } from '#lib/server/auth';
+import { users } from '#lib/db/schema';
 
 // After — generated and aliased automatically
 import { db } from '$db';

@@ -4,12 +4,13 @@ import type { FSWatcher as ViteFSWatcher, Plugin, ResolvedConfig } from 'vite';
 import type { FSWatcher } from 'chokidar';
 import type { Schema } from '../schema/types.js';
 import { existsSync, readFileSync } from 'fs';
-import { resolve } from 'path';
+import { resolve, join } from 'path';
 import { pathToFileURL } from 'url';
 import { generateSchemaFiles, initializeSchemaConfig, setupSchemaWatcher } from './schema.js';
 import { generateDrizzleConfig } from './drizzle-config.js';
 import { runtime_directory } from '../utils/index.js';
 import { generateAuthConfig } from '../runtime/auth/generator.js';
+import { buildAuthRegistry } from '../runtime/auth/registry.js';
 import { omniMigrationsPlugin } from './migrations.js';
 import type { KitConfig } from '@sveltejs/kit';
 
@@ -71,7 +72,7 @@ export function omni(omniConfig: OmniConfig = {} as OmniConfig): Plugin[] {
  */
 function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 	let config: ResolvedConfig;
-	
+
 	let userHooksServer: string | null = null;
 	let userHooksClient: string | null = null;
 	let schemaWatcher: FSWatcher | null = null;
@@ -92,11 +93,10 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 				// TODO: add docs URL when available
 				throw new Error(
 					`[omni-svelte] Conflict: sveltekit() and omniSvelte() are both in your Vite plugins array.\n\n` +
-					`omniSvelte() includes SvelteKit internally — remove sveltekit() from your plugins,\n` +
-					`or switch to the omni() export if you want to manage SvelteKit yourself.`
+						`omniSvelte() includes SvelteKit internally — remove sveltekit() from your plugins,\n` +
+						`or switch to the omni() export if you want to manage SvelteKit yourself.`
 				);
 			}
-
 
 			// Initialize schema configuration
 			const schemaConfig = await initializeSchemaConfig(omniConfig, config.root);
@@ -116,6 +116,25 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 				}
 			}
 
+			// Introspect Better Auth schema and build AuthRegistry if .omni/auth-schema.ts exists
+			const authSchemaFile = join(config.root, '.omni/auth-schema.ts');
+			if (existsSync(authSchemaFile)) {
+				const schemaDialect = omniConfig.schema?.generation?.drizzle?.dialect ?? 'postgresql';
+				const dialect = schemaDialect.startsWith('mysql')
+					? 'mysql'
+					: schemaDialect.startsWith('sqlite')
+						? 'sqlite'
+						: 'pg';
+
+				await buildAuthRegistry({
+					root: config.root,
+					dialect,
+					usePlural: Boolean(
+						(omniConfig.auth as any)?.advanced?.usePlural ?? omniConfig.auth?.usePlural
+					)
+				});
+			}
+
 			// Check if user has existing hooks
 			await loadUserHooks();
 		},
@@ -123,7 +142,7 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 		async buildStart() {
 			// Generate schema files
 			if (omniConfig.schema && omniConfig.schema.dev?.generateOnStart !== false) {
-				await generateSchemaFiles(schemasRef.current, omniConfig.schema);
+				await generateSchemaFiles(schemasRef.current, omniConfig.schema, undefined, omniConfig);
 				// Auto-generate / update drizzle.config.ts based on schema output path
 				await generateDrizzleConfig(config.root, omniConfig.schema, omniConfig);
 			}
@@ -178,7 +197,7 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 
 			// Set up schema file watching
 			if (omniConfig.schema?.dev?.watch !== false) {
-				schemaWatcher = setupSchemaWatcher(server, omniConfig.schema, schemasRef);
+				schemaWatcher = setupSchemaWatcher(server, omniConfig.schema, schemasRef, omniConfig);
 			}
 
 			server.watcher.on('change', async (file) => {
@@ -199,7 +218,6 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 
 					// Re-initialize schema config if svelte.config.js changed
 					if (file.endsWith('svelte.config.js')) {
-						
 						const schemaConfig = await initializeSchemaConfig(omniConfig, config.root);
 						if (schemaConfig) omniConfig.schema = schemaConfig;
 
@@ -209,7 +227,7 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 						}
 
 						if (omniConfig.schema?.dev?.watch !== false) {
-							schemaWatcher = setupSchemaWatcher(server, omniConfig.schema, schemasRef);
+							schemaWatcher = setupSchemaWatcher(server, omniConfig.schema, schemasRef, omniConfig);
 						}
 					}
 				}
@@ -271,9 +289,10 @@ const plugin_auth_resolver = (omniConfig: OmniConfig): Plugin => ({
  * - $models  → server-only (contains DB queries)
  * - $schema  → server-only (Drizzle table definitions)
  * - $db      → server-only (raw database connection)
+ * - $omni/cache → server-only (configured cache manager)
  * - $validation → universal (pure Zod schemas, safe for client/server)
  */
-const SERVER_ONLY_MODULES = ['$db', '$schema', '$models'];
+const SERVER_ONLY_MODULES = ['$db', '$schema', '$models', '$omni/cache'];
 
 const VIRTUAL_PREFIX = '\0virtual:omni:';
 
@@ -283,7 +302,7 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 	async config(userConfig) {
 		// Register sub-path aliases so direct imports like `$models/posts.model` also work,
 		// resolving straight to the configured output directory on disk for IDE navigation.
-		
+
 		const root = userConfig.root || process.cwd();
 		const out = omniConfig?.schema?.output;
 
@@ -310,13 +329,12 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 	},
 
 	async configResolved(resolvedConfig) {
-		
 		if (!omniConfig?.schema) return;
 
 		const root = resolvedConfig.root;
 		const out = omniConfig.schema.output;
 
-		// Derive paths relative to $lib (which maps to src/lib via SvelteKit tsconfig).
+		// Derive paths relative to #lib (which maps to src/lib via SvelteKit tsconfig).
 		// We MUST use non-relative specifiers inside `declare module` blocks - TypeScript
 		// forbids relative imports in ambient module declarations
 		const libDir = resolve(root, 'src/lib');
@@ -333,9 +351,9 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 			: resolve(root, 'src/lib/db/validation');
 		const zodFormat = out?.zod?.format ?? 'per-schema';
 
-		// Convert absolute paths → $lib/... specifiers (non-relative, valid in ambient modules)
+		// Convert absolute paths → #lib/... specifiers (non-relative, valid in ambient modules)
 		const toLibAlias = (absPath: string) =>
-			'$lib/' +
+			'#lib/' +
 			absPath
 				.replace(libDir, '')
 				.replace(/^[\\/]/, '')
@@ -353,7 +371,7 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 			`// Auto-generated by omni-svelte. Do not edit manually.`,
 			`// Re-generated only when omniConfig.schema.output paths change.`,
 			`// NOTE: ambient declare modules must use non-relative specifiers (TS rule).`,
-			`//       All paths below use the \$lib alias resolved by SvelteKit's tsconfig.`,
+			`//       All paths below use the #lib alias resolved by SvelteKit's tsconfig.`,
 			``,
 			`// SERVER-ONLY: Models (contain database queries)`,
 			`declare module '$models' { export * from '${modelsIndex}'; }`,
@@ -368,9 +386,20 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 			`  export const db: PostgresJsDatabase;`,
 			`}`,
 			``,
+			`// SERVER-ONLY: Configured Cache Manager`,
+			`declare module '$omni/cache' {`,
+			`  import { cache } from 'omni-svelte/cache';`,
+			`  export { cache };`,
+			`}`,
+			``,
 			`// UNIVERSAL: Zod validation schemas (safe for client and server)`,
 			`declare module '$validation' { export * from '${zodIndex}'; }`,
-			`declare module '$validation/*' { export * from '${zodIndex}'; }`
+			`declare module '$validation/*' { export * from '${zodIndex}'; }`,
+			``,
+			`// AUTH: Virtual modules provided by omni-svelte`,
+			`declare module '$auth/server' { export const auth: any; }`,
+			`declare module '$auth/client' { export const authClient: any; }`,
+			`declare module '$auth' { export const auth: any; export const authClient: any; }`
 		].join('\n');
 
 		const dtsPath = resolve(root, 'src/omni-env.d.ts');
@@ -382,8 +411,14 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 	},
 
 	resolveId(id) {
-		// Barrel imports: $models, $schema, $validation, $db
-		if (id === '$models' || id === '$schema' || id === '$validation' || id === '$db') {
+		// Barrel imports: $models, $schema, $validation, $db, $omni/cache
+		if (
+			id === '$models' ||
+			id === '$schema' ||
+			id === '$validation' ||
+			id === '$db' ||
+			id === '$omni/cache'
+		) {
 			return VIRTUAL_PREFIX + id.slice(1); // e.g. \0virtual:omni:models
 		}
 		// Sub-path imports: $models/posts → resolve directly to the file on disk
@@ -395,13 +430,21 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 		if (!id.startsWith(VIRTUAL_PREFIX)) return;
 
 		const key = id.slice(VIRTUAL_PREFIX.length); // e.g. 'models', 'schema', 'validation', 'db'
-		
+
 		const root = process.cwd();
 		const out = omniConfig?.schema?.output;
 
 		if (key === 'db') {
 			const dbConfig = omniConfig?.database || {};
 			return `import { configureDatabase, getDatabase } from 'omni-svelte/database';\nconfigureDatabase(${JSON.stringify(dbConfig)});\nconst db = getDatabase();\nexport { db };\nexport default db;`;
+		}
+
+		if (key === 'omni/cache') {
+			const cacheConfig = omniConfig?.cache || {
+				default: 'main',
+				stores: { main: { driver: 'memory' } }
+			};
+			return `import { cache } from 'omni-svelte/cache';\ncache.configure(${JSON.stringify(cacheConfig)});\nexport { cache };`;
 		}
 
 		if (key === 'schema') {
@@ -477,7 +520,7 @@ const plugin_auth_codegen = (omniConfig: OmniConfig): Plugin => ({
 	name: 'vite-plugin-omni-auth-codegen',
 	async configResolved(resolvedConfig) {
 		// Generate Better Auth config internally
-		
+
 		if (omniConfig?.auth) await generateAuthConfig(omniConfig.auth);
 	},
 	configureServer(server) {
@@ -486,7 +529,6 @@ const plugin_auth_codegen = (omniConfig: OmniConfig): Plugin => ({
 
 		server.watcher.on('change', async (file) => {
 			if (file.endsWith('svelte.config.js')) {
-				
 				if (omniConfig?.auth) await generateAuthConfig(omniConfig.auth);
 			}
 		});
@@ -495,9 +537,7 @@ const plugin_auth_codegen = (omniConfig: OmniConfig): Plugin => ({
 
 const plugin_auth_schema_sync = (omniConfig: OmniConfig): Plugin => ({
 	name: 'vite-plugin-omni-auth-schema-sync',
-	async configResolved(resolvedConfig) {
-		
-	}
+	async configResolved(resolvedConfig) {}
 });
 
 //In development use $pkg as import. During build replace with omni-svelte
@@ -524,6 +564,11 @@ function generateServerHooks(omniConfig: OmniConfig, userHooksServer: string | n
 	if (omniConfig.logging?.enabled) {
 		imports.push(`import { loggingHook } from '${pkg}/logging';`);
 		hooks.push('loggingHook');
+	}
+
+	if (omniConfig.rateLimit) {
+		imports.push(`import { createRateLimitHandle } from '${pkg}/auth';`);
+		hooks.push(`createRateLimitHandle(${JSON.stringify(omniConfig)})`);
 	}
 
 	if (omniConfig.cors?.enabled) {
@@ -622,12 +667,17 @@ function applyExperimentalConfig(options: OmniSvelteConfig) {
 		experimental?: { remoteFunctions?: boolean; [key: string]: unknown };
 	};
 	type ExtendedSvelteConfig = typeof svelteOptions & {
-		compilerOptions?: { experimental?: { async?: boolean; [key: string]: unknown }; [key: string]: unknown };
+		compilerOptions?: {
+			experimental?: { async?: boolean; [key: string]: unknown };
+			[key: string]: unknown;
+		};
 	};
 
 	const svelteKitConfig = kit as ExtendedKitConfig;
 	if (svelteKitConfig.experimental?.remoteFunctions === false) {
-		console.warn('[omni-svelte] Warning: kit.experimental.remoteFunctions is explicitly set to false. Certain features like remote resources will not work.');
+		console.warn(
+			'[omni-svelte] Warning: kit.experimental.remoteFunctions is explicitly set to false. Certain features like remote resources will not work.'
+		);
 	} else {
 		svelteKitConfig.experimental = {
 			...svelteKitConfig.experimental,
@@ -637,7 +687,9 @@ function applyExperimentalConfig(options: OmniSvelteConfig) {
 
 	const svelteCompilerConfig = svelteOptions as ExtendedSvelteConfig;
 	if (svelteCompilerConfig.compilerOptions?.experimental?.async === false) {
-		console.warn('[omni-svelte] Warning: compilerOptions.experimental.async is explicitly set to false. Certain features like remote resources may not work as intended.');
+		console.warn(
+			'[omni-svelte] Warning: compilerOptions.experimental.async is explicitly set to false. Certain features like remote resources may not work as intended.'
+		);
 	} else {
 		svelteCompilerConfig.compilerOptions = {
 			...(svelteCompilerConfig.compilerOptions || {}),
@@ -676,9 +728,19 @@ function applyExperimentalConfig(options: OmniSvelteConfig) {
  */
 export function omniSvelte(options: OmniSvelteConfig = {} as OmniSvelteConfig) {
 	const { database, schema, auth, logging, cors, analytics, errorReporting, ...rest } = options;
-	const omniConfig: OmniConfig = { database, schema, auth, logging, cors, analytics, errorReporting };
-	
-	const { svelteKitConfig, svelteCompilerConfig } = applyExperimentalConfig(rest as OmniSvelteConfig);
+	const omniConfig: OmniConfig = {
+		database,
+		schema,
+		auth,
+		logging,
+		cors,
+		analytics,
+		errorReporting
+	};
+
+	const { svelteKitConfig, svelteCompilerConfig } = applyExperimentalConfig(
+		rest as OmniSvelteConfig
+	);
 
 	return [
 		sveltekit({

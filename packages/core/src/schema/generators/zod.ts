@@ -1,9 +1,21 @@
 import { z } from 'zod';
 import type { Schema, FieldDefinition, GeneratedOutput } from '../types.js';
 import { PathResolver } from '../utils/path-resolver.js';
+import {
+	resolveReference,
+	buildUserSchemaMap,
+	isSystemRef,
+	type ResolvedReference
+} from '../auth-reference.js';
+import { getAuthRegistry } from '../../runtime/auth/registry.js';
+import { AuthDiagnostic } from '../../runtime/auth/diagnostics.js';
 
-export function generateZodSchemas(schema: Schema) {
-	const createSchema = generateCreateSchema(schema);
+export function generateZodSchemas(
+	schema: Schema,
+	userSchemaByTable?: Map<string, { tableName: string; pk: ResolvedReference['pk'] }>
+) {
+	const schemaMap = userSchemaByTable || buildUserSchemaMap([schema]);
+	const createSchema = generateCreateSchema(schema, schemaMap);
 	const updateSchema = generateUpdateSchema(schema, createSchema);
 
 	return {
@@ -13,7 +25,10 @@ export function generateZodSchemas(schema: Schema) {
 	};
 }
 
-function generateCreateSchema(schema: Schema) {
+function generateCreateSchema(
+	schema: Schema,
+	userSchemaByTable?: Map<string, { tableName: string; pk: ResolvedReference['pk'] }>
+) {
 	const shape: Record<string, z.ZodTypeAny> = {};
 
 	Object.entries(schema.fields).forEach(([fieldName, field]) => {
@@ -21,7 +36,7 @@ function generateCreateSchema(schema: Schema) {
 		if (field.isAuthField) return; // Skip auth-managed fields - validation handled by auth system
 		if (field.primary) return; // Skip primary key fields
 
-		const zodField = generateZodField(field);
+		const zodField = generateZodField(field, userSchemaByTable);
 		if (zodField) {
 			shape[fieldName] = zodField;
 		}
@@ -61,7 +76,10 @@ function generateUpdateSchema(schema: Schema, createSchema: z.ZodObject<any>) {
 	return updateShape;
 }
 
-function generateZodField(field: FieldDefinition): z.ZodTypeAny | null {
+function generateZodField(
+	field: FieldDefinition,
+	userSchemaByTable?: Map<string, { tableName: string; pk: ResolvedReference['pk'] }>
+): z.ZodTypeAny | null {
 	let zodField: z.ZodTypeAny;
 
 	switch (field.type) {
@@ -86,6 +104,51 @@ function generateZodField(field: FieldDefinition): z.ZodTypeAny | null {
 			break;
 		case 'url':
 			zodField = z.string().url();
+			break;
+		case 'reference':
+			if (field.target) {
+				try {
+					const registry = getAuthRegistry();
+					const ref = resolveReference(field.target, {
+						registry,
+						userSchemaByTable: userSchemaByTable || new Map(),
+						where: `field.reference`
+					});
+					if (ref.pk.type === 'text') {
+						zodField = z.string();
+					} else if (ref.pk.type === 'uuid') {
+						zodField = z.string().uuid();
+					} else {
+						zodField = z.number().int();
+						if (field.unsigned) zodField = (zodField as z.ZodNumber).min(0);
+					}
+				} catch (e) {
+					if (e instanceof AuthDiagnostic && e.code !== 'AUTH002') {
+						throw e;
+					}
+					const isAuth =
+						(field.target as any)?.kind === 'system' ||
+						(typeof (field.target as any)?.resolve === 'function' &&
+							(field.target as any).resolve()?.__omniSystem) ||
+						(typeof field.target === 'function' &&
+							(() => {
+								try {
+									return isSystemRef((field.target as any)());
+								} catch {
+									return false;
+								}
+							})());
+					if (isAuth) {
+						zodField = z.string();
+					} else {
+						zodField = z.number().int();
+						if (field.unsigned) zodField = (zodField as z.ZodNumber).min(0);
+					}
+				}
+			} else {
+				zodField = z.number().int();
+				if (field.unsigned) zodField = (zodField as z.ZodNumber).min(0);
+			}
 			break;
 		case 'integer':
 		case 'serial':
@@ -196,7 +259,13 @@ function getZodTypeFromString(type: string): z.ZodTypeAny {
 }
 
 export class ZodGenerator {
-	constructor(private schema: Schema) {}
+	constructor(
+		private schema: Schema,
+		private userSchemaByTable: Map<
+			string,
+			{ tableName: string; pk: ResolvedReference['pk'] }
+		> = new Map()
+	) {}
 
 	generate(): string {
 		const imports = this.generateImports();
@@ -209,6 +278,7 @@ export class ZodGenerator {
 	// New method for multiple schemas with output config
 	async generateFiles(schemas: Schema[], outputConfig: any): Promise<GeneratedOutput[]> {
 		const outputs: GeneratedOutput[] = [];
+		const userSchemaByTable = buildUserSchemaMap(schemas);
 
 		const pathResolver = new PathResolver({
 			drizzle: outputConfig.drizzle || {
@@ -226,22 +296,25 @@ export class ZodGenerator {
 			// Generate single file with all validation schemas
 			const allSchemas = schemas
 				.map((schema) => {
-					const generator = new ZodGenerator(schema);
+					const generator = new ZodGenerator(schema, userSchemaByTable);
 					const content = generator.generate();
 					// Remove the import line since we'll add it once at the top
-					return content.replace(/^import { z } from 'omni\-svelte\/validation';\s*\n/m, '');
+					return content.replace(
+						/^import { z } from '(?:omni-svelte\/validation|\.\.\/\.\.\/validation)';\s*\n/m,
+						''
+					);
 				})
 				.join('\n\n');
 
 			outputs.push({
 				type: 'zod',
 				path: outputConfig.path,
-				content: `// Auto-generated Zod validation schemas\nimport { z } from 'omni-svelte/validation';\n\n${allSchemas}`
+				content: `// Auto-generated Zod validation schemas\nimport { z } from '${'omni-svelte'}/validation';\n\n${allSchemas}`
 			});
 		} else {
 			// Generate per-schema files
 			for (const schema of schemas) {
-				const generator = new ZodGenerator(schema);
+				const generator = new ZodGenerator(schema, userSchemaByTable);
 				const content = generator.generate();
 				const filePath = pathResolver.getOutputPath('zod', schema.name);
 
@@ -257,7 +330,7 @@ export class ZodGenerator {
 	}
 
 	private generateImports(): string {
-		return `import { z } from 'omni\-svelte\/validation';`;
+		return `import { z } from '${'omni-svelte'}/validation';`;
 	}
 
 	private generateCreateSchema(): string {
@@ -323,6 +396,33 @@ export type ${this.capitalize(tableName)}Update = z.infer<typeof ${tableName}Upd
 			case 'url':
 				validation = 'z.string().url()';
 				break;
+			case 'reference':
+				if (field.target) {
+					try {
+						const registry = getAuthRegistry();
+						const ref = resolveReference(field.target, {
+							registry,
+							userSchemaByTable: this.userSchemaByTable,
+							where: `${this.schema.name}.${name}`
+						});
+						if (ref.pk.type === 'text') {
+							validation = 'z.string()';
+						} else if (ref.pk.type === 'uuid') {
+							validation = 'z.string().uuid()';
+						} else {
+							validation = 'z.number().int()';
+							if (field.unsigned) validation += '.positive()';
+						}
+					} catch (e) {
+						if (e instanceof AuthDiagnostic) throw e;
+						validation = 'z.number().int()';
+						if (field.unsigned) validation += '.positive()';
+					}
+				} else {
+					validation = 'z.number().int()';
+					if (field.unsigned) validation += '.positive()';
+				}
+				break;
 			case 'integer':
 			case 'serial':
 				validation = 'z.number().int()';
@@ -337,7 +437,7 @@ export type ${this.capitalize(tableName)}Update = z.infer<typeof ${tableName}Upd
 				validation = 'z.date()';
 				break;
 			case 'json':
-				validation = 'z.record(z.any())';
+				validation = 'z.record(z.string(), z.any())';
 				if (field.validation?.schema) {
 					validation = field.validation.schema;
 				}

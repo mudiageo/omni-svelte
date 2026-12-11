@@ -59,5 +59,8 @@ export const twoFactor = pgTable('twoFactor', {
 	backupCodes: text('backupCodes').notNull(),
 	userId: text('userId')
 		.notNull()
-		.references(() => user.id, { onDelete: 'cascade' })
+		.references(() => user.id, { onDelete: 'cascade' }),
+	verified: boolean('verified').default(true),
+	failedVerificationCount: integer('failedVerificationCount').default(0),
+	lockedUntil: timestamp('lockedUntil', { mode: 'date' })
 });

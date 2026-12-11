@@ -1,28 +1,90 @@
 import { eq, inArray } from 'drizzle-orm';
 import { getDatabase } from './database.js';
-import type { Model } from './model.js';
+import type { Model, ReadonlyModel } from './model.js';
 import { getModel } from './hooks.js';
+import { getVirtualRelationRegistry } from '../schema/virtual-relations.js';
 
 export interface Relationship {
-	type: 'belongsTo' | 'hasMany' | 'hasOne' | 'manyToMany';
+	type: 'belongsTo' | 'hasMany' | 'hasOne' | 'manyToMany' | 'morphTo' | 'morphMany';
 	model: string;
 	foreignKey?: string; // for belongsTo and hasMany
 	localKey?: string; // for hasMany and hasOne
+	ownerKey?: string;
+	pivotTable?: any;
+	foreignPivotKey?: string;
+	relatedPivotKey?: string;
+	related?: any;
 }
 
 export class RelationshipLoader {
-	static async loadRelations<T extends Model>(models: T[], relations: string[]): Promise<T[]> {
+	static async loadRelations<T extends ReadonlyModel>(
+		models: T[],
+		relations: string[]
+	): Promise<T[]> {
 		for (const relation of relations) {
-			await this.loadRelation(models, relation);
+			await this.loadRelationPath(models, relation);
 		}
 		return models;
 	}
 
-	private static async loadRelation<T extends Model>(models: T[], relationName: string) {
+	private static async loadRelationPath<T extends ReadonlyModel>(
+		models: T[],
+		relationPath: string
+	) {
+		if (models.length === 0) return;
+		const parts = relationPath.split('.');
+		const currentRel = parts[0];
+
+		const needsLoad = models.some((m) => m.getRelation(currentRel) === undefined);
+		if (needsLoad) {
+			await this.loadRelation(models, currentRel);
+		}
+
+		if (parts.length > 1) {
+			const rest = parts.slice(1).join('.');
+			const nextModels: any[] = [];
+			for (const model of models) {
+				const val = model.getRelation(currentRel);
+				if (Array.isArray(val)) {
+					nextModels.push(...val);
+				} else if (val) {
+					nextModels.push(val);
+				}
+			}
+			if (nextModels.length > 0) {
+				await this.loadRelations(nextModels, [rest]);
+			}
+		}
+	}
+
+	private static async loadRelation<T extends ReadonlyModel>(models: T[], relationName: string) {
 		if (models.length === 0) return;
 
-		const modelClass = models[0].constructor as typeof Model;
-		const relationship: Relationship = modelClass.relationships[relationName];
+		const modelClass = models[0].constructor as typeof ReadonlyModel;
+		let relationship: Relationship = modelClass.relationships?.[relationName];
+
+		if (!relationship) {
+			const systemKey = (modelClass as any).systemKey || (modelClass as any).tableName;
+			if (systemKey) {
+				const vRels = getVirtualRelationRegistry().for(systemKey);
+				const vr = vRels.find((r) => r.name === relationName);
+				if (vr) {
+					relationship = {
+						type: vr.kind,
+						model: vr.targetModel || vr.targetTable,
+						foreignKey: vr.foreignKey.property || vr.foreignKey.column,
+						localKey: vr.ownerKey || (modelClass as any).primaryKey || 'id',
+						...(vr.pivotTable || vr.through ? { pivotTable: vr.pivotTable || vr.through } : {}),
+						...(vr.foreignPivotKey ? { foreignPivotKey: vr.foreignPivotKey } : {}),
+						...(vr.relatedPivotKey ? { relatedPivotKey: vr.relatedPivotKey } : {})
+					};
+					if (!Object.prototype.hasOwnProperty.call(modelClass, 'relationships')) {
+						modelClass.relationships = { ...modelClass.relationships };
+					}
+					modelClass.relationships[relationName] = relationship;
+				}
+			}
+		}
 
 		if (!relationship) {
 			throw new Error(`Relationship ${relationName} not found on ${modelClass.name}`);
@@ -44,10 +106,16 @@ export class RelationshipLoader {
 				return this.loadHasOne(models, relationship, relationName);
 			case 'manyToMany':
 				return this.loadManyToMany(models, relationship, relationName);
+			case 'morphTo':
+			case 'morphMany':
+				// TODO: implement polymorphic eager loading
+				throw new Error(`Polymorphic eager loading (${relationship.type}) is not yet supported.`);
+			default:
+				throw new Error(`Unsupported relationship type ${relationship.type}`);
 		}
 	}
 
-	private static async loadHasMany<T extends Model>(
+	private static async loadHasMany<T extends ReadonlyModel>(
 		models: T[],
 		relationship: any,
 		relationName: string
@@ -76,7 +144,7 @@ export class RelationshipLoader {
 		});
 	}
 
-	private static async loadBelongsTo<T extends Model>(
+	private static async loadBelongsTo<T extends ReadonlyModel>(
 		models: T[],
 		relationship: any,
 		relationName: string
@@ -106,7 +174,7 @@ export class RelationshipLoader {
 		});
 	}
 
-	private static async loadHasOne<T extends Model>(
+	private static async loadHasOne<T extends ReadonlyModel>(
 		models: T[],
 		relationship: any,
 		relationName: string
@@ -133,7 +201,7 @@ export class RelationshipLoader {
 		});
 	}
 
-	private static async loadManyToMany<T extends Model>(
+	private static async loadManyToMany<T extends ReadonlyModel>(
 		models: T[],
 		relationship: any,
 		relationName: string
@@ -151,7 +219,11 @@ export class RelationshipLoader {
 			} else {
 				// Create a dynamic table object for Drizzle
 				const { pgTable, customType } = await import('drizzle-orm/pg-core');
-				const dynamicType = customType<{ data: any }>({ dataType() { return 'text'; } });
+				const dynamicType = customType<{ data: any }>({
+					dataType() {
+						return 'text';
+					}
+				});
 				pivotTable = pgTable(pivotTable, {
 					[relationship.foreignPivotKey]: dynamicType(relationship.foreignPivotKey),
 					[relationship.relatedPivotKey]: dynamicType(relationship.relatedPivotKey)

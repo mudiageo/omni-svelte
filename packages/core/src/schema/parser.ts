@@ -67,26 +67,128 @@ export class RegexSchemaParser implements ISchemaParser {
 	async parseSchemas(filePath: string): Promise<Schema[]> {
 		try {
 			const content = readFileSync(filePath, 'utf8');
-
-			// Look for defineSchema calls
-			const schemaMatches = content.match(
-				/export\s+const\s+(\w+Schema)\s*=\s*defineSchema\s*\(\s*['"`](\w+)['"`]\s*,\s*\{([\s\S]*?)\}\s*(?:,\s*\{([\s\S]*?)\})?\s*\)/g
-			);
-
-			if (!schemaMatches) {
-				if (this.config.dev?.logLevel === 'debug') {
-					console.warn(`No schema definitions found in ${filePath}`);
-				}
-				return [];
-			}
-
 			const schemas: Schema[] = [];
 
-			for (const match of schemaMatches) {
-				const schema = this.parseSchemaFromMatch(match, filePath);
-				if (schema) {
-					schemas.push(schema);
+			const defineRegex =
+				/export\s+const\s+(\w+Schema)\s*=\s*defineSchema\s*\(\s*['"`](\w+)['"`]\s*,/g;
+			let match;
+
+			while ((match = defineRegex.exec(content)) !== null) {
+				const schemaName = match[2];
+				const startIndex = defineRegex.lastIndex;
+
+				let fieldsContent = '';
+				let configContent = '';
+
+				let depth = 0;
+				let inString = false;
+				let stringChar = '';
+				let currentBlock = '';
+				let i = startIndex;
+				let started = false;
+
+				for (; i < content.length; i++) {
+					const char = content[i];
+					if (!inString && (char === '"' || char === "'" || char === '`')) {
+						inString = true;
+						stringChar = char;
+					} else if (inString && char === stringChar && content[i - 1] !== '\\') {
+						inString = false;
+					}
+
+					if (!inString) {
+						if (char === '{') {
+							depth++;
+							started = true;
+						}
+						if (char === '}') {
+							depth--;
+							if (started && depth === 0) {
+								currentBlock += char;
+								fieldsContent = currentBlock;
+								currentBlock = '';
+								i++;
+								break;
+							}
+						}
+					}
+					if (started) currentBlock += char;
 				}
+
+				let hasConfig = false;
+				for (; i < content.length; i++) {
+					const char = content[i];
+					if (char === ',') {
+						hasConfig = true;
+						i++;
+						break;
+					}
+					if (char === ')' || char === ';') break;
+					if (char.trim()) break;
+				}
+
+				if (hasConfig) {
+					depth = 0;
+					inString = false;
+					currentBlock = '';
+					started = false;
+					for (; i < content.length; i++) {
+						const char = content[i];
+						if (!inString && (char === '"' || char === "'" || char === '`')) {
+							inString = true;
+							stringChar = char;
+						} else if (inString && char === stringChar && content[i - 1] !== '\\') {
+							inString = false;
+						}
+
+						if (!inString) {
+							if (char === '{') {
+								depth++;
+								started = true;
+							}
+							if (char === '}') {
+								depth--;
+								if (started && depth === 0) {
+									currentBlock += char;
+									configContent = currentBlock;
+									break;
+								}
+							}
+						}
+						if (started) currentBlock += char;
+					}
+				}
+
+				if (fieldsContent) {
+					fieldsContent = fieldsContent.trim().replace(/^\{/, '').replace(/\}$/, '');
+					configContent = configContent
+						? configContent.trim().replace(/^\{/, '').replace(/\}$/, '')
+						: '';
+
+					const rawFields = this.extractFields(fieldsContent, content);
+					const fields: Record<string, any> = {};
+					const relations: Record<string, any> = {};
+
+					for (const [key, def] of Object.entries(rawFields)) {
+						if (def.kind) {
+							relations[key] = def;
+						} else if (def.type) {
+							fields[key] = def;
+						}
+					}
+
+					schemas.push({
+						name: schemaName,
+						fields,
+						relations,
+						config: this.extractConfig(configContent),
+						filePath
+					});
+				}
+			}
+
+			if (schemas.length === 0 && this.config.dev?.logLevel === 'debug') {
+				console.warn(`No schema definitions found in ${filePath}`);
 			}
 
 			return schemas;
@@ -98,50 +200,27 @@ export class RegexSchemaParser implements ISchemaParser {
 		}
 	}
 
-	private parseSchemaFromMatch(match: string, filePath: string): Schema | null {
-		try {
-			const nameMatch = match.match(/defineSchema\s*\(\s*['"`](\w+)['"`]/);
-
-			if (!nameMatch) {
-				console.warn(`Could not extract schema name from ${filePath}`);
-				return null;
-			}
-
-			const schemaName = nameMatch[1];
-
-			// Extract fields and config using regex
-			const fieldsMatch = match.match(
-				/defineSchema\s*\([^,]+,\s*\{([\s\S]*?)\}(?:\s*,\s*\{([\s\S]*?)\})?\s*\)/
-			);
-
-			if (!fieldsMatch) {
-				console.warn(`Could not extract fields from schema ${schemaName} in ${filePath}`);
-				return null;
-			}
-
-			const fieldsContent = fieldsMatch[1];
-			const configContent = fieldsMatch[2] || '';
-
-			const schema: Schema = {
-				name: schemaName,
-				fields: this.extractFields(fieldsContent),
-				config: this.extractConfig(configContent),
-				filePath
-			};
-
-			return schema;
-		} catch (error) {
-			console.warn(`Error parsing schema match in ${filePath}:`, error);
-			return null;
-		}
+	private parseSchemaFromMatch(
+		match: string,
+		filePath: string,
+		fullContent: string = ''
+	): Schema | null {
+		// Deprecated: logic moved to parseSchemas to handle brace balancing
+		return null;
 	}
 
-	private extractFields(fieldsContent: string): Record<string, any> {
+	private extractFields(fieldsContent: string, fullContent: string = ''): Record<string, any> {
 		const fields: Record<string, any> = {};
 
 		try {
+			// Strip comments to avoid breaking the primitive extraction
+			fieldsContent = fieldsContent.replace(/\/\/.*$/gm, '');
+			fieldsContent = fieldsContent.replace(/\/\*[\s\S]*?\*\//g, '');
+
 			// Enhanced field extraction that handles nested objects
-			let depth = 0;
+			let depthBrace = 0;
+			let depthParen = 0;
+			let depthBracket = 0;
 			let currentField = '';
 			let currentFieldName = '';
 			let inString = false;
@@ -161,13 +240,17 @@ export class RegexSchemaParser implements ISchemaParser {
 				}
 
 				if (!inString) {
-					if (char === '{') depth++;
-					if (char === '}') depth--;
+					if (char === '{') depthBrace++;
+					if (char === '}') depthBrace--;
+					if (char === '(') depthParen++;
+					if (char === ')') depthParen--;
+					if (char === '[') depthBracket++;
+					if (char === ']') depthBracket--;
 
 					// Field separator at root level
-					if (depth === 0 && char === ',') {
+					if (depthBrace === 0 && depthParen === 0 && depthBracket === 0 && char === ',') {
 						if (currentFieldName && currentField) {
-							fields[currentFieldName] = this.parseFieldDefinition(currentField);
+							fields[currentFieldName] = this.parseFieldDefinition(currentField, fullContent);
 						}
 						currentField = '';
 						currentFieldName = '';
@@ -176,7 +259,13 @@ export class RegexSchemaParser implements ISchemaParser {
 					}
 
 					// Field name separator
-					if (depth === 0 && char === ':' && !currentFieldName) {
+					if (
+						depthBrace === 0 &&
+						depthParen === 0 &&
+						depthBracket === 0 &&
+						char === ':' &&
+						!currentFieldName
+					) {
 						currentFieldName = currentField.trim();
 						currentField = '';
 						i++;
@@ -190,7 +279,7 @@ export class RegexSchemaParser implements ISchemaParser {
 
 			// Handle the last field
 			if (currentFieldName && currentField) {
-				fields[currentFieldName] = this.parseFieldDefinition(currentField);
+				fields[currentFieldName] = this.parseFieldDefinition(currentField, fullContent);
 			}
 		} catch (error) {
 			console.warn('Error extracting fields:', error);
@@ -199,7 +288,7 @@ export class RegexSchemaParser implements ISchemaParser {
 		return fields;
 	}
 
-	private parseFieldDefinition(fieldDef: string): any {
+	private parseFieldDefinition(fieldDef: string, fullContent: string = ''): any {
 		const field: any = {};
 
 		try {
@@ -209,11 +298,138 @@ export class RegexSchemaParser implements ISchemaParser {
 				.replace(/^\s*\{\s*/, '')
 				.replace(/\s*\}\s*$/, '');
 
-			// Extract type
+			// Resolve local helper functions (e.g. `id: pk()`, `orgId: orgId().required()`)
+			if (!fieldDef.includes('field.') && !fieldDef.includes('relation.') && fullContent) {
+				const callMatch = fieldDef.match(/^([a-zA-Z0-9_$]+)\s*\(\s*\)/);
+				if (callMatch) {
+					const helperName = callMatch[1];
+					const escapedHelperName = helperName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+					const helperRegex = new RegExp(
+						`(?:export\\s+)?(?:const|let|var)\\s+${escapedHelperName}\\s*=\\s*(?:\\([^)]*\\)|[a-zA-Z0-9_$]+)\\s*=>\\s*([\\s\\S]*?)(?:;|(?:\\n\\s*(?:export|const|let|var|function|\\/\\*|\\/\\/|$)))`
+					);
+					const helperMatch = fullContent.match(helperRegex);
+					if (helperMatch) {
+						fieldDef = fieldDef.replace(callMatch[0], helperMatch[1].trim());
+					}
+				}
+			}
+
+			// Extract type (standard object literal)
 			const typeMatch = fieldDef.match(/type:\s*['"`](\w+)['"`]/);
 			if (typeMatch) field.type = typeMatch[1];
 
-			// Extract boolean properties
+			// Extract type from fluent field API
+			const fluentTypeMatch = fieldDef.match(/field\s*\.\s*(\w+)\s*\(/);
+			if (fluentTypeMatch) {
+				field.type = fluentTypeMatch[1];
+				if (fieldDef.includes('.primaryKey()')) field.primary = true;
+				if (fieldDef.includes('.required()')) field.required = true;
+				if (fieldDef.includes('.unique()')) field.unique = true;
+				if (fieldDef.includes('.optional()')) field.optional = true;
+				if (fieldDef.includes('.hidden()')) field.hidden = true;
+
+				if (field.type === 'reference') {
+					const stringMatch = fieldDef.match(
+						/field\s*\.\s*reference\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/
+					);
+					if (stringMatch) {
+						field.target = { kind: 'system', key: stringMatch[1] };
+					} else {
+						const thunkMatch = fieldDef.match(
+							/field\s*\.\s*reference\s*\(\s*(?:\(\s*\)\s*=>|function\s*\(\s*\)\s*\{?\s*return)?\s*([a-zA-Z0-9_.]+)\s*\}?\s*\)/
+						);
+						if (thunkMatch) {
+							const targetIdentifier = thunkMatch[1];
+							if (targetIdentifier.startsWith('auth.')) {
+								const authKey = targetIdentifier.split('.')[1];
+								field.target = { kind: 'system', key: authKey };
+							} else {
+								let targetTableName = targetIdentifier.replace(/Schema$/i, '');
+								if (!targetTableName.endsWith('s')) targetTableName += 's';
+								if (fullContent) {
+									const tableMatch = new RegExp(
+										targetIdentifier + '\\s*=\\s*defineSchema\\s*\\(\\s*[\'"`]([^\'"`]+)[\'"`]'
+									).exec(fullContent);
+									if (tableMatch) {
+										targetTableName = tableMatch[1];
+									}
+								}
+								field.target = {
+									kind: 'thunk',
+									resolve: () => ({ name: targetTableName, tableName: targetTableName })
+								};
+							}
+						}
+					}
+				}
+			}
+
+			// Extract relation from fluent relation API
+			const relationMatch = fieldDef.match(/relation\s*\.\s*(\w+)\s*\(/);
+			if (relationMatch) {
+				field.kind = relationMatch[1];
+
+				const fullMatch = fieldDef.match(
+					/relation\s*\.\s*\w+\s*\(\s*(?:\(\s*\)\s*=>|function\s*\(\s*\)\s*\{?\s*return)?\s*([a-zA-Z0-9_.]+)\s*\}?(?:\s*,\s*(\{[\s\S]*?\}))?\s*\)/
+				);
+				if (fullMatch) {
+					const targetVar = fullMatch[1];
+					const optionsRaw = fullMatch[2];
+
+					if (targetVar.startsWith('auth.')) {
+						const authKey = targetVar.split('.')[1];
+						field.target = () => ({ __omniSystem: true, key: authKey, name: authKey });
+					} else {
+						let targetTableName = targetVar.replace(/Schema$/i, '');
+						if (!targetTableName.endsWith('s')) targetTableName += 's';
+
+						if (fullContent) {
+							const tableMatch = new RegExp(
+								targetVar + '\\s*=\\s*defineSchema\\s*\\(\\s*[\'"`]([^\'"`]+)[\'"`]'
+							).exec(fullContent);
+							if (tableMatch) {
+								targetTableName = tableMatch[1];
+							}
+						}
+
+						field.target = () => ({ name: targetTableName });
+					}
+
+					if (optionsRaw) {
+						const viaMatch = optionsRaw.match(/via:\s*['"`]([^'"`]+)['"`]/);
+						if (viaMatch) {
+							field.options = { ...field.options, via: viaMatch[1] };
+						}
+						const sourceKeyMatch = optionsRaw.match(/sourceKey:\s*['"`]([^'"`]+)['"`]/);
+						if (sourceKeyMatch) {
+							field.options = { ...field.options, sourceKey: sourceKeyMatch[1] };
+						}
+						const targetKeyMatch = optionsRaw.match(/targetKey:\s*['"`]([^'"`]+)['"`]/);
+						if (targetKeyMatch) {
+							field.options = { ...field.options, targetKey: targetKeyMatch[1] };
+						}
+						const throughMatch = optionsRaw.match(
+							/through:\s*(?:\(\s*\)\s*=>|function\s*\(\s*\)\s*\{?\s*return)?\s*([a-zA-Z0-9_]+)/
+						);
+						if (throughMatch) {
+							const pivotVar = throughMatch[1];
+							let pivotTableName = pivotVar.replace(/Schema$/i, '');
+							if (!pivotTableName.endsWith('s')) pivotTableName += 's';
+							if (fullContent) {
+								const tableMatch = new RegExp(
+									pivotVar + '\\s*=\\s*defineSchema\\s*\\(\\s*[\'"`]([^\'"`]+)[\'"`]'
+								).exec(fullContent);
+								if (tableMatch) {
+									pivotTableName = tableMatch[1];
+								}
+							}
+							field.options = { ...field.options, through: () => ({ name: pivotTableName }) };
+						}
+					}
+				}
+			}
+
+			// Extract boolean properties (standard object literal)
 			const booleanProps = ['primary', 'required', 'unique', 'hidden', 'computed', 'optional'];
 			for (const prop of booleanProps) {
 				if (new RegExp(`${prop}:\\s*true`).test(fieldDef)) {
@@ -226,16 +442,18 @@ export class RegexSchemaParser implements ISchemaParser {
 			if (lengthMatch) field.length = parseInt(lengthMatch[1]);
 
 			// Extract default values
-			const defaultMatch = fieldDef.match(/default:\s*([^,}]+)/);
+			const defaultMatch = fieldDef.match(
+				/default:\s*(?:(['"`])((?:\\.|(?!\1)[\s\S])*?)\1|([^,}\n]+))/
+			);
 			if (defaultMatch) {
-				const defaultValue = defaultMatch[1].trim();
-				if (defaultValue === 'true') field.default = true;
-				else if (defaultValue === 'false') field.default = false;
-				else if (/^\d+$/.test(defaultValue)) field.default = parseInt(defaultValue);
-				else if (/^['"`](.*)['"`]$/.test(defaultValue)) {
-					field.default = defaultValue.slice(1, -1);
+				if (defaultMatch[2] !== undefined) {
+					field.default = defaultMatch[2];
 				} else {
-					field.default = defaultValue;
+					const defaultValue = defaultMatch[3].trim();
+					if (defaultValue === 'true') field.default = true;
+					else if (defaultValue === 'false') field.default = false;
+					else if (/^\d+$/.test(defaultValue)) field.default = parseInt(defaultValue);
+					else field.default = defaultValue;
 				}
 			}
 
@@ -430,7 +648,18 @@ export class ASTSchemaParser implements ISchemaParser {
 
 			// Extract fields from second argument
 			const fieldsArg = args[1];
-			const fields = this.parseFieldsObject(fieldsArg);
+			const rawFields = this.parseFieldsObject(fieldsArg);
+
+			const fields: Record<string, any> = {};
+			const relations: Record<string, any> = {};
+
+			for (const [key, def] of Object.entries(rawFields)) {
+				if ((def as any).kind) {
+					relations[key] = def;
+				} else {
+					fields[key] = def;
+				}
+			}
 
 			// Extract config from third argument (optional)
 			const configArg = args[2];
@@ -439,6 +668,7 @@ export class ASTSchemaParser implements ISchemaParser {
 			return {
 				name: schemaName,
 				fields,
+				relations,
 				config,
 				filePath: this.filePath
 			};
@@ -502,11 +732,174 @@ export class ASTSchemaParser implements ISchemaParser {
 	 * Parse a field definition object
 	 */
 	private parseFieldDefinition(node: ts.Node): FieldDefinition | null {
+		const fieldDef: any = {};
+
+		if (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node)) {
+			let text = node.getText(this.sourceFile);
+
+			// Resolve local helper functions (e.g. `id: pk()`, `orgId: orgId().required()`)
+			let baseCall: ts.CallExpression | null = null;
+			let curr: ts.Node = node;
+			while (ts.isCallExpression(curr) || ts.isPropertyAccessExpression(curr)) {
+				if (ts.isCallExpression(curr)) {
+					if (ts.isIdentifier(curr.expression)) {
+						baseCall = curr;
+						break;
+					}
+					curr = curr.expression;
+				} else if (ts.isPropertyAccessExpression(curr)) {
+					curr = curr.expression;
+				} else {
+					break;
+				}
+			}
+
+			if (baseCall && ts.isIdentifier(baseCall.expression) && this.sourceFile) {
+				const helperName = baseCall.expression.text;
+				if (helperName !== 'field' && helperName !== 'relation') {
+					for (const stmt of this.sourceFile.statements) {
+						if (ts.isVariableStatement(stmt)) {
+							for (const decl of stmt.declarationList.declarations) {
+								if (
+									ts.isIdentifier(decl.name) &&
+									decl.name.text === helperName &&
+									decl.initializer
+								) {
+									if (ts.isArrowFunction(decl.initializer) && decl.initializer.body) {
+										const helperText = decl.initializer.body.getText(this.sourceFile);
+										const baseCallText = baseCall.getText(this.sourceFile);
+										text = text.replace(baseCallText, helperText);
+										break;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+
+			// Extract type from fluent field API
+			const fluentTypeMatch = text.match(/field\s*\.\s*(\w+)\s*\(/);
+			if (fluentTypeMatch) {
+				fieldDef.type = fluentTypeMatch[1];
+				if (text.includes('.primaryKey()')) fieldDef.primary = true;
+				if (text.includes('.required()')) fieldDef.required = true;
+				if (text.includes('.unique()')) fieldDef.unique = true;
+				if (text.includes('.optional()')) fieldDef.optional = true;
+				if (text.includes('.hidden()')) fieldDef.hidden = true;
+
+				if (fieldDef.type === 'reference') {
+					const stringMatch = text.match(/field\s*\.\s*reference\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/);
+					if (stringMatch) {
+						fieldDef.target = { kind: 'system', key: stringMatch[1] };
+					} else {
+						const thunkMatch = text.match(
+							/field\s*\.\s*reference\s*\(\s*(?:\(\s*\)\s*=>|function\s*\(\s*\)\s*\{?\s*return)?\s*([a-zA-Z0-9_.]+)\s*\}?\s*\)/
+						);
+						if (thunkMatch) {
+							const targetIdentifier = thunkMatch[1];
+							if (targetIdentifier.startsWith('auth.')) {
+								const authKey = targetIdentifier.split('.')[1];
+								fieldDef.target = { kind: 'system', key: authKey };
+							} else {
+								let targetTableName = targetIdentifier.replace(/Schema$/i, '');
+								if (!targetTableName.endsWith('s')) targetTableName += 's';
+								if (this.sourceFile) {
+									const sourceCode = this.sourceFile.getFullText();
+									const tableMatch = new RegExp(
+										targetIdentifier + '\\s*=\\s*defineSchema\\s*\\(\\s*[\'"`]([^\'"`]+)[\'"`]'
+									).exec(sourceCode);
+									if (tableMatch) {
+										targetTableName = tableMatch[1];
+									}
+								}
+								fieldDef.target = {
+									kind: 'thunk',
+									resolve: () => ({ name: targetTableName, tableName: targetTableName })
+								};
+							}
+						}
+					}
+				}
+
+				return fieldDef as FieldDefinition;
+			}
+
+			// Extract relation from fluent relation API
+			const relationMatch = text.match(/relation\s*\.\s*(\w+)\s*\(/);
+			if (relationMatch) {
+				fieldDef.kind = relationMatch[1];
+
+				const fullMatch = text.match(
+					/relation\s*\.\s*\w+\s*\(\s*(?:\(\s*\)\s*=>|function\s*\(\s*\)\s*\{?\s*return)?\s*([a-zA-Z0-9_.]+)\s*\}?(?:\s*,\s*(\{[\s\S]*?\}))?\s*\)/
+				);
+				if (fullMatch) {
+					const targetVar = fullMatch[1];
+					const optionsRaw = fullMatch[2];
+
+					if (targetVar.startsWith('auth.')) {
+						const authKey = targetVar.split('.')[1];
+						fieldDef.target = () => ({ __omniSystem: true, key: authKey, name: authKey });
+					} else {
+						let targetTableName = targetVar.replace(/Schema$/i, '');
+						if (!targetTableName.endsWith('s')) targetTableName += 's';
+
+						if (this.sourceFile) {
+							const sourceCode = this.sourceFile.getFullText();
+							const tableMatch = new RegExp(
+								targetVar + '\\s*=\\s*defineSchema\\s*\\(\\s*[\'"`]([^\'"`]+)[\'"`]'
+							).exec(sourceCode);
+							if (tableMatch) {
+								targetTableName = tableMatch[1];
+							}
+						}
+
+						fieldDef.target = () => ({ name: targetTableName });
+					}
+
+					if (optionsRaw) {
+						const viaMatch = optionsRaw.match(/via:\s*['"`]([^'"`]+)['"`]/);
+						if (viaMatch) {
+							fieldDef.options = { ...fieldDef.options, via: viaMatch[1] };
+						}
+						const sourceKeyMatch = optionsRaw.match(/sourceKey:\s*['"`]([^'"`]+)['"`]/);
+						if (sourceKeyMatch) {
+							fieldDef.options = { ...fieldDef.options, sourceKey: sourceKeyMatch[1] };
+						}
+						const targetKeyMatch = optionsRaw.match(/targetKey:\s*['"`]([^'"`]+)['"`]/);
+						if (targetKeyMatch) {
+							fieldDef.options = { ...fieldDef.options, targetKey: targetKeyMatch[1] };
+						}
+						const throughMatch = optionsRaw.match(
+							/through:\s*(?:\(\s*\)\s*=>|function\s*\(\s*\)\s*\{?\s*return)?\s*([a-zA-Z0-9_]+)/
+						);
+						if (throughMatch) {
+							const pivotVar = throughMatch[1];
+							let pivotTableName = pivotVar.replace(/Schema$/i, '');
+							if (!pivotTableName.endsWith('s')) pivotTableName += 's';
+							if (this.sourceFile) {
+								const sourceCode = this.sourceFile.getFullText();
+								const tableMatch = new RegExp(
+									pivotVar + '\\s*=\\s*defineSchema\\s*\\(\\s*[\'"`]([^\'"`]+)[\'"`]'
+								).exec(sourceCode);
+								if (tableMatch) {
+									pivotTableName = tableMatch[1];
+								}
+							}
+							fieldDef.options = { ...fieldDef.options, through: () => ({ name: pivotTableName }) };
+						}
+					}
+				}
+
+				return fieldDef as any;
+			}
+		}
+
 		if (!ts.isObjectLiteralExpression(node)) {
 			return null;
 		}
 
-		const fieldDef: Partial<FieldDefinition> = {};
+		const objDef: Partial<FieldDefinition> = {};
 
 		for (const property of node.properties) {
 			if (ts.isPropertyAssignment(property) && ts.isIdentifier(property.name)) {
@@ -516,7 +909,7 @@ export class ASTSchemaParser implements ISchemaParser {
 				switch (propName) {
 					case 'type':
 						if (typeof value === 'string') {
-							fieldDef.type = value as any;
+							objDef.type = value as any;
 						}
 						break;
 					case 'primary':
@@ -526,35 +919,35 @@ export class ASTSchemaParser implements ISchemaParser {
 					case 'computed':
 					case 'optional':
 						if (typeof value === 'boolean') {
-							(fieldDef as any)[propName] = value;
+							(objDef as any)[propName] = value;
 						}
 						break;
 					case 'length':
 						if (typeof value === 'number') {
-							fieldDef.length = value;
+							objDef.length = value;
 						}
 						break;
 					case 'default':
-						fieldDef.default = value;
+						objDef.default = value;
 						break;
 					case 'values':
 						if (Array.isArray(value)) {
-							fieldDef.values = value as string[];
+							objDef.values = value as string[];
 						}
 						break;
 					case 'validation':
 						if (typeof value === 'object' && value !== null) {
-							fieldDef.validation = value;
+							objDef.validation = value;
 						}
 						break;
 					case 'hash':
 						if (typeof value === 'string') {
-							fieldDef.hash = value as 'bcrypt' | 'argon2';
+							objDef.hash = value as 'bcrypt' | 'argon2';
 						}
 						break;
 					case 'storage':
 						if (typeof value === 'object' && value !== null) {
-							fieldDef.storage = value as any;
+							objDef.storage = value as any;
 						}
 						break;
 					case 'get':
@@ -563,7 +956,7 @@ export class ASTSchemaParser implements ISchemaParser {
 							ts.isFunctionExpression(property.initializer) ||
 							ts.isArrowFunction(property.initializer)
 						) {
-							fieldDef.get = this.extractFunctionText(property.initializer);
+							objDef.get = this.extractFunctionText(property.initializer);
 						}
 						break;
 				}
@@ -571,11 +964,11 @@ export class ASTSchemaParser implements ISchemaParser {
 		}
 
 		// Ensure type is present
-		if (!fieldDef.type) {
+		if (!objDef.type) {
 			return null;
 		}
 
-		return fieldDef as FieldDefinition;
+		return objDef as FieldDefinition;
 	}
 
 	/**
@@ -689,14 +1082,14 @@ export class ASTSchemaParser implements ISchemaParser {
  */
 export class ParserFactory {
 	static createParser(config: SchemaConfig): ISchemaParser {
-		const strategy = config.parsing?.strategy || 'regex'; // Default to regex
+		const strategy = config.parsing?.strategy || 'ast'; // Default to ast since regex parsing is brittle for complex nested schemas
 
 		switch (strategy) {
-			case 'ast':
-				return new ASTSchemaParser(config);
 			case 'regex':
-			default:
 				return new RegexSchemaParser(config);
+			case 'ast':
+			default:
+				return new ASTSchemaParser(config);
 		}
 	}
 }

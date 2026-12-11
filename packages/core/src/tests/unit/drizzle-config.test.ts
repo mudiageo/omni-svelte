@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 import { mkdirSync, writeFileSync, rmSync, existsSync } from 'fs';
 import { join } from 'path';
 import {
@@ -133,7 +133,19 @@ describe('buildDrizzleConfigContent', () => {
 
 	it('includes drizzle-kit defineConfig import', () => {
 		const content = buildDrizzleConfigContent('./schema.ts', './drizzle', 'postgresql');
-		expect(content).toContain("from 'drizzle-kit'");
+		expect(content).toContain("from 'omni-svelte/drizzle/kit'");
+	});
+
+	it('includes authSchemaPath in schema array when provided', () => {
+		const content = buildDrizzleConfigContent(
+			'./src/lib/db/server/**/*.ts',
+			'./drizzle',
+			'postgresql',
+			true,
+			true,
+			'./.omni/auth-schema.ts'
+		);
+		expect(content).toContain("schema: ['./src/lib/db/server/**/*.ts', './.omni/auth-schema.ts'],");
 	});
 });
 
@@ -212,5 +224,23 @@ describe('generateDrizzleConfig', () => {
 
 		const content = readFileSync(configPath, 'utf-8');
 		expect(content).toContain('**/*.ts');
+	});
+
+	it('includes .omni/auth-schema.ts when it exists', async () => {
+		const configPath = join(ROOT, 'drizzle.config.ts');
+		const omniDir = join(ROOT, '.omni');
+		mkdirSync(omniDir, { recursive: true });
+		writeFileSync(join(omniDir, 'auth-schema.ts'), '// dummy auth schema', 'utf-8');
+
+		const config = makeSchemaConfig({
+			output: {
+				drizzle: { path: './src/lib/db/server', format: 'per-schema' }
+			}
+		});
+
+		await generateDrizzleConfig(ROOT, config, makeOmniConfig());
+
+		const content = readFileSync(configPath, 'utf-8');
+		expect(content).toContain("schema: ['./src/lib/db/server/**/*.ts', './.omni/auth-schema.ts'],");
 	});
 });

@@ -1,3 +1,5 @@
+import type { AuthTables, SystemSchemaRef } from './auth-reference.js';
+import type { defineSchema } from './index.js';
 import type { FieldDefinition, FieldType, ValidationRules } from './types.js';
 
 /**
@@ -19,7 +21,7 @@ import type { FieldDefinition, FieldType, ValidationRules } from './types.js';
  * }, { timestamps: true });
  * ```
  */
-class FieldBuilder {
+export class FieldBuilder {
 	private def: FieldDefinition;
 
 	constructor(type: FieldType, length?: number) {
@@ -204,5 +206,21 @@ export const field = {
 		const b = make('enum');
 		(b as any).def.values = values;
 		return b;
+	},
+
+	/**
+	 * Foreign key reference to another schema.
+	 *
+	 * @param target A thunk returning the target schema, e.g. `() => userSchema`
+	 */
+	reference: (target: ReferenceTarget<ReturnType<typeof defineSchema>>) => {
+		const b = make('reference');
+		(b as any).def.target =
+			typeof target === 'string'
+				? { kind: 'system' as const, key: target }
+				: { kind: 'thunk' as const, resolve: target };
+		return b;
 	}
 } as const;
+
+type ReferenceTarget<S> = (() => S | SystemSchemaRef) | (keyof AuthTables & string);

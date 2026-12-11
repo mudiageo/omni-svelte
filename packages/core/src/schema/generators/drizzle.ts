@@ -1,4 +1,17 @@
+import * as pg from 'drizzle-orm/pg-core';
+import { relative, resolve, dirname } from 'node:path';
+import type { Schema, FieldDefinition, GeneratedOutput } from '../types.js';
+import { PathResolver } from '../utils/path-resolver.js';
 import {
+	resolveReference,
+	buildUserSchemaMap,
+	isSystemRef,
+	type ResolvedReference
+} from '../auth-reference.js';
+import { getAuthRegistry } from '../../runtime/auth/registry.js';
+import { AuthDiagnostic } from '../../runtime/auth/diagnostics.js';
+
+const {
 	pgTable,
 	serial,
 	text,
@@ -11,13 +24,15 @@ import {
 	pgEnum,
 	index,
 	uniqueIndex
-} from 'drizzle-orm/pg-core';
-import type { Schema, FieldDefinition, GeneratedOutput } from '../types.js';
-import { PathResolver } from '../utils/path-resolver.js';
+} = pg;
 
-export function generateDrizzleSchema(schema: Schema) {
+export function generateDrizzleSchema(
+	schema: Schema,
+	userSchemaByTable?: Map<string, { tableName: string; pk: ResolvedReference['pk'] }>
+) {
 	const columns: Record<string, any> = {};
 	const enums: Record<string, any> = {};
+	const schemaMap = userSchemaByTable || buildUserSchemaMap([schema]);
 
 	// Generate enums first
 	Object.entries(schema.fields).forEach(([fieldName, field]) => {
@@ -33,7 +48,7 @@ export function generateDrizzleSchema(schema: Schema) {
 	Object.entries(schema.fields).forEach(([fieldName, field]) => {
 		if (field.computed) return; // Skip computed fields
 
-		columns[fieldName] = generateColumn(fieldName, field, enums, schema.name);
+		columns[fieldName] = generateColumn(fieldName, field, enums, schema.name, schemaMap);
 	});
 
 	const table = pgTable(schema.name, columns);
@@ -53,7 +68,8 @@ function generateColumn(
 	fieldName: string,
 	field: FieldDefinition,
 	enums: Record<string, any>,
-	tableName: string
+	tableName: string,
+	userSchemaByTable?: Map<string, { tableName: string; pk: ResolvedReference['pk'] }>
 ) {
 	let column: any;
 
@@ -94,6 +110,52 @@ function generateColumn(
 			break;
 		case 'files':
 			column = json(fieldName); // Store as JSON array
+			break;
+		case 'reference':
+			if (field.target) {
+				try {
+					const registry = getAuthRegistry();
+					const reference = resolveReference(field.target, {
+						registry,
+						userSchemaByTable: userSchemaByTable || new Map(),
+						where: `${tableName}.${fieldName}`
+					});
+
+					const pkType = reference.pk.type;
+					let colFn: any = text;
+					if (pkType === 'uuid') colFn = pg.uuid;
+					else if (pkType === 'integer' || pkType === 'serial') colFn = integer;
+					else if (pkType === 'bigint')
+						colFn = (name: string) => pg.bigint(name, { mode: 'number' });
+
+					column = colFn(fieldName);
+					// Dynamic reference
+					column = column.references(
+						() =>
+							(reference as any).schema?.drizzle?.table?.[reference.pk.property ?? 'id'] ??
+							(reference as any).schema?.table?.[reference.pk.property ?? 'id']
+					);
+				} catch (e) {
+					if (e instanceof AuthDiagnostic && e.code !== 'AUTH002') {
+						throw e;
+					}
+					const isAuth =
+						(field.target as any)?.kind === 'system' ||
+						(typeof (field.target as any)?.resolve === 'function' &&
+							(field.target as any).resolve()?.__omniSystem) ||
+						(typeof field.target === 'function' &&
+							(() => {
+								try {
+									return isSystemRef((field.target as any)());
+								} catch {
+									return false;
+								}
+							})());
+					column = isAuth ? text(fieldName) : integer(fieldName);
+				}
+			} else {
+				column = integer(fieldName);
+			}
 			break;
 		default:
 			column = varchar(fieldName, { length: 255 });
@@ -138,15 +200,169 @@ function generateIndexes(schema: Schema, table: any) {
 
 //We could potentially generate the file
 export class DrizzleGenerator {
-	constructor(private schema: Schema) {}
+	constructor(
+		private schema: Schema,
+		private databaseType: string = 'pg',
+		private userSchemaByTable: Map<
+			string,
+			{ tableName: string; pk: ResolvedReference['pk'] }
+		> = new Map()
+	) {}
 
-	generate(): string {
-		const imports = this.generateImports();
-		const tableDefinition = this.generateTableDefinition();
-		const indexes = this.generateIndexes();
-		const exports = this.generateExports();
+	private resolveTargetName(targetFn?: () => any): string {
+		if (!targetFn) return 'unknown';
+		try {
+			const r = targetFn();
+			if (r && typeof r === 'object') {
+				if ((r as any).__omniSystem && (r as any).key) {
+					const reg = getAuthRegistry();
+					const entry = reg?.schemas.get(String((r as any).key));
+					return entry?.exportName ?? String((r as any).key);
+				}
+				if ((r as any).tableName) return String((r as any).tableName);
+				if ((r as any).name) return String((r as any).name);
+			}
+			return 'unknown';
+		} catch {
+			return 'unknown';
+		}
+	}
 
-		return `${imports}\n\n${tableDefinition}\n\n${indexes}\n\n${exports}`;
+	generate(outputPath?: string): string {
+		const referencedAuthTables = new Set<string>();
+		const registry = getAuthRegistry();
+		Object.entries(this.schema.fields).forEach(([fieldName, field]) => {
+			if (field.type === 'reference' && field.target) {
+				try {
+					const ref = resolveReference(field.target, {
+						registry,
+						userSchemaByTable: this.userSchemaByTable,
+						where: `${this.schema.name}.${fieldName}`
+					});
+					if (ref.kind === 'system') {
+						referencedAuthTables.add(ref.exportName);
+					}
+				} catch {}
+			}
+		});
+		if (this.schema.relations) {
+			Object.values(this.schema.relations).forEach((rel: any) => {
+				try {
+					const t = typeof rel.target === 'function' ? rel.target() : null;
+					if (t && typeof t === 'object' && (t as any).__omniSystem && (t as any).key) {
+						const entry = registry?.schemas.get(String((t as any).key));
+						referencedAuthTables.add(entry?.exportName ?? String((t as any).key));
+					}
+				} catch {}
+			});
+		}
+
+		let authImports = '';
+		if (referencedAuthTables.size > 0) {
+			let relPath = './.omni/auth-schema';
+			if (outputPath) {
+				const outputDir = dirname(resolve(process.cwd(), outputPath));
+				const authSchemaPath = resolve(process.cwd(), '.omni/auth-schema');
+				relPath = relative(outputDir, authSchemaPath).replace(/\\/g, '/');
+				if (!relPath.startsWith('.')) relPath = `./${relPath}`;
+			}
+			const namedImports = Array.from(referencedAuthTables).sort().join(', ');
+			authImports = `import { ${namedImports} } from '${relPath}';`;
+		}
+
+		const relationsBlock = this.generateRelations();
+
+		let relativeImports = '';
+		if (relationsBlock) {
+			const targetTables = new Set<string>();
+			for (const rel of Object.values(this.schema.relations || {})) {
+				const t = this.resolveTargetName(rel.target);
+				if (t && t !== 'unknown' && !referencedAuthTables.has(t)) {
+					targetTables.add(t);
+				}
+			}
+			targetTables.delete(this.schema.name); // don't import self
+
+			if (targetTables.size > 0) {
+				relativeImports = `// TODO: replace relative cross-schema imports with virtual module imports\n`;
+				relativeImports += Array.from(targetTables)
+					.map((t) => `import { ${t} } from './${t}';`)
+					.join('\n');
+			}
+			relativeImports += `\nimport { defineRelationsPart } from 'omni-svelte/drizzle/${this.databaseType}';`;
+		}
+
+		return [
+			authImports,
+			this.generateImports(),
+			relativeImports,
+			this.generateTableDefinition(),
+			relationsBlock,
+			this.generateExports()
+		]
+			.filter(Boolean)
+			.join('\n\n');
+	}
+
+	/**
+	 * Returns the `defineRelationsPart(...)` export block for this schema.
+	 * Imports are NOT included here — callers (generateFiles) prepend them.
+	 */
+	generateRelations(): string {
+		const internal = this.generateRelationsInternal();
+		return internal
+			? `export const ${this.schema.name}Relations = defineRelationsPart({ ${this.schema.name} }, (r) => ({\n  ${this.schema.name}: {\n${internal}\n  }\n}));`
+			: '';
+	}
+
+	generateRelationsInternal(): string {
+		if (!this.schema.relations || Object.keys(this.schema.relations).length === 0) {
+			return '';
+		}
+
+		const tableName = this.schema.name;
+		const lines: string[] = [];
+
+		for (const [key, rel] of Object.entries(this.schema.relations)) {
+			const targetTable = this.resolveTargetName(rel.target);
+
+			if (rel.kind === 'belongsTo') {
+				// FK sits on this table; convention: `${key}Id` unless overridden via `via`
+				const localKey = rel.options?.via ?? `${key}Id`;
+				lines.push(`    ${key}: r.one.${targetTable}({`);
+				lines.push(`      from: r.${tableName}.${localKey},`);
+				// TODO: dynamically look up target primary key instead of hardcoding .id
+				lines.push(`      to: r.${targetTable}.id,`);
+				lines.push(`    }),`);
+			} else if (rel.kind === 'hasMany') {
+				// Drizzle infers FK direction from the corresponding belongsTo on the target
+				lines.push(`    ${key}: r.many.${targetTable}(),`);
+			} else if (rel.kind === 'hasOne') {
+				// FK sits on the target table; convention: `${tableName}Id`
+				const fkOnTarget = rel.options?.via ?? `${tableName}Id`;
+				lines.push(`    ${key}: r.one.${targetTable}({`);
+				lines.push(`      from: r.${targetTable}.${fkOnTarget},`);
+				// TODO: dynamically look up target primary key instead of hardcoding .id
+				lines.push(`      to: r.${tableName}.id,`);
+				lines.push(`    }),`);
+			} else if (rel.kind === 'manyToMany') {
+				const pivotTable = this.resolveTargetName(rel.options?.through);
+				const fromFk = rel.options?.sourceKey ?? rel.options?.fromKey ?? `${tableName}Id`;
+				const toFk = rel.options?.targetKey ?? rel.options?.toKey ?? `${targetTable}Id`;
+				lines.push(`    ${key}: r.many.${targetTable}({`);
+				lines.push(`      from: r.${tableName}.id.through(r.${pivotTable}.${fromFk}),`);
+				lines.push(`      to: r.${targetTable}.id.through(r.${pivotTable}.${toFk}),`);
+				lines.push(`    }),`);
+			} else if (rel.kind === 'morphTo' || rel.kind === 'morphMany') {
+				// Polymorphic relations are not yet supported in Drizzle 1.0 generation.
+				// Define them manually using `defineRelations` in your schema file.
+				lines.push(
+					`    // TODO: ${key} (${rel.kind}) — polymorphic relations must be defined manually`
+				);
+			}
+		}
+
+		return lines.join('\n');
 	}
 
 	// New method for multiple schemas with output config
@@ -169,41 +385,109 @@ export class DrizzleGenerator {
 			// Generate single file with all schemas
 			const allImports = new Set<string>();
 			const allSchemas: string[] = [];
-			const allIndexes: string[] = [];
 			const allTypes: string[] = [];
+			const allRelations: string[] = [];
+			let hasRelations = false;
 
-			// Collect all necessary imports
+			// Prepare userSchemaByTable for PK and reference resolution
+			const userSchemaByTable = buildUserSchemaMap(schemas);
+
+			// Collect all necessary pg-core imports and detect relations
 			schemas.forEach((schema) => {
-				const generator = new DrizzleGenerator(schema);
+				const generator = new DrizzleGenerator(
+					schema,
+					outputConfig.databaseType,
+					userSchemaByTable
+				);
 				const imports = generator.generateImports();
-				// Extract types from import statement
 				const importMatch = imports.match(/import\s*\{\s*([^}]+)\s*\}/);
 				if (importMatch) {
-					const types = importMatch[1].split(',').map((t) => t.trim());
-					types.forEach((type) => allImports.add(type));
+					importMatch[1]
+						.split(',')
+						.map((t) => t.trim())
+						.forEach((type) => allImports.add(type));
+				}
+				if (schema.relations && Object.keys(schema.relations).length > 0) {
+					hasRelations = true;
 				}
 			});
 
 			// Generate content for each schema
 			schemas.forEach((schema) => {
-				const generator = new DrizzleGenerator(schema);
-				const tableDefinition = generator.generateTableDefinition();
-				const indexes = generator.generateIndexes();
-				const exports = generator.generateExports();
-
-				allSchemas.push(tableDefinition);
-				if (indexes) allIndexes.push(indexes);
-				allTypes.push(exports);
+				const generator = new DrizzleGenerator(
+					schema,
+					outputConfig.databaseType,
+					userSchemaByTable
+				);
+				allSchemas.push(generator.generateTableDefinition());
+				allTypes.push(generator.generateExports());
+				const rel = generator.generateRelationsInternal();
+				if (rel) allRelations.push(`  ${schema.name}: {\n${rel}\n  }`);
 			});
 
-			const content = `// Auto-generated Drizzle schemas
+			// Check if any schema references auth tables (via fields or relations)
+			const referencedAuthTables = new Set<string>();
+			const registry = getAuthRegistry();
+			schemas.forEach((schema) => {
+				Object.entries(schema.fields).forEach(([fieldName, field]) => {
+					if (field.type === 'reference' && field.target) {
+						try {
+							const ref = resolveReference(field.target, {
+								registry,
+								userSchemaByTable,
+								where: `${schema.name}.${fieldName}`
+							});
+							if (ref.kind === 'system') {
+								referencedAuthTables.add(ref.exportName);
+							}
+						} catch {}
+					}
+				});
+				if (schema.relations) {
+					Object.values(schema.relations).forEach((rel: any) => {
+						try {
+							const t = typeof rel.target === 'function' ? rel.target() : null;
+							if (t && typeof t === 'object' && (t as any).__omniSystem && (t as any).key) {
+								const entry = registry?.schemas.get(String((t as any).key));
+								referencedAuthTables.add(entry?.exportName ?? String((t as any).key));
+							}
+						} catch {}
+					});
+				}
+			});
 
-import { ${Array.from(allImports).join(', ')} } from 'drizzle-orm/pg-core';
+			const dbType = outputConfig.databaseType || 'pg';
+			const drizzleOrmImport = hasRelations
+				? `\nimport { defineRelations } from 'omni-svelte/drizzle/${this.databaseType}';`
+				: '';
+
+			const allRelationTables = [
+				...schemas.map((s) => s.name),
+				...Array.from(referencedAuthTables)
+			].join(', ');
+			const relationsBlock = hasRelations
+				? `\nexport const schemaRelations = defineRelations({ ${allRelationTables} }, (r) => ({\n${allRelations.join(',\n')}\n}));\n`
+				: '';
+
+			let authReExport = '';
+			if (referencedAuthTables.size > 0 && outputConfig.path) {
+				// Relative path from output file directory to .omni/auth-schema
+				const outputPath = outputConfig.path;
+				const outputDir = dirname(resolve(process.cwd(), outputPath));
+				const authSchemaPath = resolve(process.cwd(), '.omni/auth-schema');
+				let relPath = relative(outputDir, authSchemaPath).replace(/\\/g, '/');
+				if (!relPath.startsWith('.')) relPath = `./${relPath}`;
+				const namedImports = Array.from(referencedAuthTables).sort().join(', ');
+
+				authReExport = `export * from '${relPath}';\nimport { ${namedImports} } from '${relPath}';\n\n`;
+			}
+
+			const content = `// Auto-generated by omni-svelte
+
+${authReExport}import { ${Array.from(allImports).join(', ')} } from 'omni-svelte/drizzle/${dbType}';${drizzleOrmImport}
 
 ${allSchemas.join('\n\n')}
-
-${allIndexes.filter(Boolean).join('\n\n')}
-
+${relationsBlock}
 ${allTypes.join('\n\n')}`;
 
 			outputs.push({
@@ -212,11 +496,16 @@ ${allTypes.join('\n\n')}`;
 				content
 			});
 		} else {
+			const userSchemaByTable = buildUserSchemaMap(schemas);
 			// Generate per-schema files
 			for (const schema of schemas) {
-				const generator = new DrizzleGenerator(schema);
-				const content = generator.generate();
+				const generator = new DrizzleGenerator(
+					schema,
+					outputConfig.databaseType,
+					userSchemaByTable
+				);
 				const filePath = pathResolver.getOutputPath('drizzle', schema.name);
+				const content = generator.generate(filePath);
 
 				outputs.push({
 					type: 'drizzle',
@@ -232,7 +521,7 @@ ${allTypes.join('\n\n')}`;
 	private generateImports(): string {
 		const types = new Set<string>();
 
-		Object.values(this.schema.fields).forEach((field) => {
+		Object.entries(this.schema.fields).forEach(([fieldName, field]) => {
 			switch (field.type) {
 				case 'string':
 				case 'email':
@@ -264,6 +553,40 @@ ${allTypes.join('\n\n')}`;
 				case 'money':
 					types.add('decimal');
 					break;
+				case 'reference':
+					if (field.target) {
+						try {
+							const registry = getAuthRegistry();
+							const ref = resolveReference(field.target, {
+								registry,
+								userSchemaByTable: this.userSchemaByTable,
+								where: `${this.schema.name}.${fieldName}`
+							});
+							const pkType = ref.pk.type;
+
+							if (pkType === 'text') {
+								if (this.databaseType === 'mysql') types.add('varchar');
+								else types.add('text');
+							} else if (pkType === 'uuid') {
+								if (this.databaseType === 'pg') types.add('uuid');
+								else if (this.databaseType === 'mysql') types.add('varchar');
+								else types.add('text');
+							} else if (pkType === 'integer' || pkType === 'serial') {
+								if (this.databaseType === 'mysql') types.add('int');
+								else types.add('integer');
+							} else if (pkType === 'bigint') {
+								if (this.databaseType === 'sqlite') types.add('integer');
+								else types.add('bigint');
+							} else {
+								types.add('text');
+							}
+						} catch {
+							types.add('integer');
+						}
+					} else {
+						types.add('integer');
+					}
+					break;
 				default:
 					if (field.type.startsWith('enum:')) {
 						types.add('pgEnum');
@@ -275,14 +598,13 @@ ${allTypes.join('\n\n')}`;
 			types.add('timestamp');
 		}
 
-		// Always include pgTable and index functions
 		types.add('pgTable');
 		if (this.schema.config?.indexes?.length) {
 			types.add('index');
 			types.add('uniqueIndex');
 		}
 
-		return `import { ${Array.from(types).join(', ')} } from 'drizzle-orm/pg-core';`;
+		return `import { ${Array.from(types).join(', ')} } from 'omni-svelte/drizzle/${this.databaseType}';`;
 	}
 
 	private generateTableDefinition(): string {
@@ -294,9 +616,23 @@ ${allTypes.join('\n\n')}`;
 
 		let timestampColumns = '';
 		if (this.schema.config?.timestamps !== false) {
-			timestampColumns = `,
-  createdAt: timestamp('created_at').defaultNow().notNull(),
+			const physicalFields = Object.entries(this.schema.fields).filter(
+				([_, f]) => !f.get && !f.computed
+			);
+			const hasCreatedAt = physicalFields.some(
+				([name]) => name === 'createdAt' || name === 'created_at'
+			);
+			const hasUpdatedAt = physicalFields.some(
+				([name]) => name === 'updatedAt' || name === 'updated_at'
+			);
+			if (!hasCreatedAt) {
+				timestampColumns += `,
+  createdAt: timestamp('created_at').defaultNow().notNull()`;
+			}
+			if (!hasUpdatedAt) {
+				timestampColumns += `,
   updatedAt: timestamp('updated_at').defaultNow().notNull()`;
+			}
 		}
 
 		if (this.schema.config?.softDeletes) {
@@ -304,9 +640,37 @@ ${allTypes.join('\n\n')}`;
   deletedAt: timestamp('deleted_at')`;
 		}
 
+		let inlineIndexes = '';
+		if (this.schema.config?.indexes?.length) {
+			const indexDefs = this.schema.config.indexes.map((index) => {
+				let indexFields: string[];
+				let isUnique = false;
+
+				if (typeof index === 'string') {
+					indexFields = [index];
+				} else if (Array.isArray(index)) {
+					indexFields = index;
+				} else {
+					indexFields = index.fields;
+					isUnique = index.unique === true;
+				}
+
+				const indexName = `${tableName}_${indexFields.join('_')}_idx`;
+				const fields = indexFields.map((field) => `t.${field}`).join(', ');
+
+				if (isUnique) {
+					return `    uniqueIndex('${indexName}').on(${fields})`;
+				} else {
+					return `    index('${indexName}').on(${fields})`;
+				}
+			});
+
+			inlineIndexes = `, (t) => [\n${indexDefs.join(',\n')}\n  ]`;
+		}
+
 		return `export const ${tableName} = pgTable('${tableName}', {
   ${columns}${timestampColumns}
-});`;
+}${inlineIndexes});`;
 	}
 
 	private generateColumnDefinition(name: string, field: FieldDefinition): string {
@@ -342,6 +706,33 @@ ${allTypes.join('\n\n')}`;
 			case 'money':
 				columnDef = `decimal('${name}', { precision: 10, scale: 2 })`;
 				break;
+			case 'reference':
+				if (field.target) {
+					try {
+						const registry = getAuthRegistry();
+						const ref = resolveReference(field.target, {
+							registry,
+							userSchemaByTable: this.userSchemaByTable,
+							where: `${this.schema.name}.${name}`
+						});
+
+						if (field.unsigned && ref.pk.type !== 'integer' && ref.pk.type !== 'serial') {
+							throw new AuthDiagnostic(
+								'AUTH007',
+								`Cannot apply .unsigned() to reference ${this.schema.name}.${name} with non-integer PK type ${ref.pk.type}.`
+							);
+						}
+
+						columnDef = this.generateRefColumnDef(ref.pk.type, name);
+						columnDef += `.references(() => ${ref.exportName}.${ref.pk.property})`;
+					} catch (e) {
+						if (e instanceof AuthDiagnostic) throw e;
+						columnDef = `integer('${name}').references(() => /* targetSchema */ id)`;
+					}
+				} else {
+					columnDef = `integer('${name}')`;
+				}
+				break;
 			default:
 				if (field.type.startsWith('enum:')) {
 					const enumValues = field.type.split(':')[1].split(',');
@@ -369,9 +760,9 @@ ${allTypes.join('\n\n')}`;
 					(trimmed.startsWith('{') && trimmed.endsWith('}')) ||
 					(trimmed.startsWith('[') && trimmed.endsWith(']'));
 				if (isJsonLiteral) {
-					columnDef += `.default('${trimmed}')`;
+					columnDef += `.default(${JSON.stringify(trimmed)})`;
 				} else {
-					columnDef += `.default('${d}')`;
+					columnDef += `.default(${JSON.stringify(d)})`;
 				}
 			} else {
 				// boolean / number — emit the raw value
@@ -382,38 +773,48 @@ ${allTypes.join('\n\n')}`;
 		return `${name}: ${columnDef}`;
 	}
 
-	private generateIndexes(): string {
-		if (!this.schema.config?.indexes?.length) return '';
+	private generateRefColumnDef(type: string, name: string): string {
+		let columnDef = '';
 
-		return this.schema.config.indexes
-			.map((index) => {
-				let indexFields: string[];
-				let isUnique = false;
+		switch (type) {
+			case 'text':
+				columnDef = `text('${name}')`;
 
-				if (typeof index === 'string') {
-					indexFields = [index];
-				} else if (Array.isArray(index)) {
-					indexFields = index;
-				} else {
-					indexFields = index.fields;
-					isUnique = index.unique === true;
-				}
+				if (this.databaseType === 'mysql') columnDef = `varchar('${name}', { length: 255 })`; // handle mysql case
 
-				const indexName = `${this.schema.name}_${indexFields.join('_')}_idx`;
-				const fields = indexFields.map((field) => `${this.schema.name}.${field}`).join(', ');
+				break;
 
-				if (isUnique) {
-					return `export const ${indexName} = uniqueIndex('${indexName}').on(${fields});`;
-				} else {
-					return `export const ${indexName} = index('${indexName}').on(${fields});`;
-				}
-			})
-			.join('\n');
+			case 'uuid':
+				if (this.databaseType === 'pg') columnDef = `uuid('${name}')`;
+				else if (this.databaseType === 'mysql') columnDef = `varchar('${name}', { length: 36 })`;
+				else if (this.databaseType === 'sqlite') columnDef = `text('${name}')`;
+
+				break;
+
+			case 'integer':
+			case 'serial':
+				columnDef = `integer('${name}')`;
+				if (this.databaseType === 'mysql') columnDef = `int('${name}')`;
+
+				break;
+
+			case 'bigint':
+				columnDef = `bigint('${name}', { mode: 'number' })`;
+
+				if (this.databaseType === 'sqlite') columnDef = `integer('${name}')`;
+
+				break;
+
+			default:
+				columnDef = `text('${name}')`;
+				break;
+		}
+
+		return columnDef;
 	}
 
 	private generateExports(): string {
-		return `export type ${this.capitalize(this.schema.name)} = typeof ${this.schema.name}.$inferSelect;
-export type New${this.capitalize(this.schema.name)} = typeof ${this.schema.name}.$inferInsert;`;
+		return `export type ${this.capitalize(this.schema.name)} = typeof ${this.schema.name}.$inferSelect;\nexport type New${this.capitalize(this.schema.name)} = typeof ${this.schema.name}.$inferInsert;`;
 	}
 
 	private capitalize(str: string): string {

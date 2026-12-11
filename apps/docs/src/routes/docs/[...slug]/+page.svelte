@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { PageData } from './$types.js';
 	import { docsNav } from '#lib/docs-nav.js';
+	import { siteConfig } from '#lib/config.js';
+	import SEO from '#lib/components/seo.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
@@ -19,87 +21,106 @@
 	const section = $derived(
 		docsNav.find((s) => s.items.some((i) => i.href?.endsWith(doc.slugAsParams)))
 	);
+
+	const docJsonLd = $derived({
+		'@context': 'https://schema.org',
+		'@type': 'TechArticle',
+		headline: doc.title,
+		description: doc.description || `${doc.title} documentation for OmniSvelte`,
+		url: `${siteConfig.url}/docs/${doc.slugAsParams}`
+	});
+
+	const breadcrumbs = $derived([
+		{ name: 'Docs', item: '/docs' },
+		...(section ? [{ name: section.title, item: section.items[0]?.href || '/docs' }] : []),
+		{ name: doc.title, item: `/docs/${doc.slugAsParams}` }
+	]);
 </script>
 
-<svelte:head>
-	<title>{doc.title} — OmniSvelte Docs</title>
-	{#if doc.description}
-		<meta name="description" content={doc.description} />
-	{/if}
-</svelte:head>
+<SEO
+	title={doc.title}
+	description={doc.description}
+	canonical={`${siteConfig.url}/docs/${doc.slugAsParams}`}
+	ogType="article"
+	{breadcrumbs}
+	jsonLd={docJsonLd}
+/>
 
-<!-- TOC sits in the right column via xl:grid-cols layout in parent -->
-<DocsToc />
+<div class="xl:grid xl:grid-cols-[1fr_220px] xl:gap-10">
+	<article class="prose-docs min-w-0">
+		<!-- Section badge -->
+		{#if section}
+			<Badge variant="secondary" class="mb-3 text-[11px] font-semibold tracking-wider uppercase">
+				{section.title}
+			</Badge>
+		{/if}
 
-<article class="prose-docs min-w-0">
-	<!-- Section badge -->
-	{#if section}
-		<Badge variant="secondary" class="mb-3 text-[11px] font-semibold tracking-wider uppercase">
-			{section.title}
-		</Badge>
-	{/if}
+		<!-- Page header -->
+		<h1 class="text-foreground mt-1 mb-3 text-3xl font-bold tracking-tight">{doc.title}</h1>
+		{#if doc.description}
+			<p class="text-muted-foreground mb-6 text-lg leading-relaxed">{doc.description}</p>
+		{/if}
+		<Separator class="mb-8" />
 
-	<!-- Page header -->
-	<h1 class="mt-1 mb-3 text-3xl font-bold tracking-tight text-foreground">{doc.title}</h1>
-	{#if doc.description}
-		<p class="mb-6 text-lg leading-relaxed text-muted-foreground">{doc.description}</p>
-	{/if}
-	<Separator class="mb-8" />
+		<div class="mdsx">
+			<data.component />
+		</div>
 
-	<div class="mdsx">
-		<data.component />
-	</div>
+		<!-- Pager -->
+		<Separator class="mt-10 mb-6" />
+		<div class="not-prose flex items-stretch justify-between gap-4">
+			{#if prev?.href}
+				<a
+					href={prev.href}
+					class="group border-border hover:border-primary/50 flex max-w-[48%] flex-1 flex-col gap-1 rounded-lg border p-4 transition-colors"
+				>
+					<span
+						class="text-muted-foreground flex items-center gap-1 text-[11px] font-semibold tracking-wide uppercase"
+					>
+						<ChevronLeft class="h-3 w-3" /> Previous
+					</span>
+					<span
+						class="text-foreground group-hover:text-primary text-sm leading-tight font-medium transition-colors"
+					>
+						{prev.title}
+					</span>
+				</a>
+			{:else}<div class="flex-1"></div>{/if}
 
-	<!-- Pager -->
-	<Separator class="mt-10 mb-6" />
-	<div class="not-prose flex items-stretch justify-between gap-4">
-		{#if prev?.href}
+			{#if next?.href}
+				<a
+					href={next.href}
+					class="group border-border hover:border-primary/50 flex max-w-[48%] flex-1 flex-col items-end gap-1 rounded-lg border p-4 transition-colors"
+				>
+					<span
+						class="text-muted-foreground flex items-center gap-1 text-[11px] font-semibold tracking-wide uppercase"
+					>
+						Next <ChevronRight class="h-3 w-3" />
+					</span>
+					<span
+						class="text-foreground group-hover:text-primary text-right text-sm leading-tight font-medium transition-colors"
+					>
+						{next.title}
+					</span>
+				</a>
+			{:else}<div class="flex-1"></div>{/if}
+		</div>
+
+		<!-- Edit on GitHub -->
+		<div class="not-prose mt-6 flex items-center justify-center gap-1.5">
 			<a
-				href={prev.href}
-				class="group flex max-w-[48%] flex-1 flex-col gap-1 rounded-lg border border-border p-4 transition-colors hover:border-primary/50"
+				href="https://github.com/mudiageo/omni-svelte/edit/main/apps/docs/content/docs/{doc.slugAsParams}.md"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-xs transition-colors"
 			>
-				<span
-					class="flex items-center gap-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
-				>
-					<ChevronLeft class="h-3 w-3" /> Previous
-				</span>
-				<span
-					class="text-sm leading-tight font-medium text-foreground transition-colors group-hover:text-primary"
-				>
-					{prev.title}
-				</span>
+				<Pencil class="h-3 w-3" />
+				Edit this page on GitHub
 			</a>
-		{:else}<div class="flex-1"></div>{/if}
+		</div>
+	</article>
 
-		{#if next?.href}
-			<a
-				href={next.href}
-				class="group flex max-w-[48%] flex-1 flex-col items-end gap-1 rounded-lg border border-border p-4 transition-colors hover:border-primary/50"
-			>
-				<span
-					class="flex items-center gap-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
-				>
-					Next <ChevronRight class="h-3 w-3" />
-				</span>
-				<span
-					class="text-right text-sm leading-tight font-medium text-foreground transition-colors group-hover:text-primary"
-				>
-					{next.title}
-				</span>
-			</a>
-		{:else}<div class="flex-1"></div>{/if}
+	<div class="hidden xl:block">
+		<DocsToc />
 	</div>
-
-	<!-- Edit on GitHub -->
-	<div class="not-prose mt-6 flex items-center justify-center gap-1.5">
-		<a
-			href="https://github.com/mudiageo/omni-svelte/edit/main/apps/docs/content/docs/{doc.slugAsParams}.md"
-			target="_blank"
-			rel="noopener noreferrer"
-			class="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-		>
-			<Pencil class="h-3 w-3" />
-			Edit this page on GitHub
-		</a>
-	</div>
-</article>
+</div>

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 import fs from 'fs';
 import path from 'path';
 import { SchemaParser } from '../../schema/parser.js';
@@ -6,6 +6,14 @@ import { DrizzleGenerator } from '../../schema/generators/drizzle.js';
 import { ZodGenerator } from '../../schema/generators/zod.js';
 import { ModelGenerator } from '../../schema/generators/model.js';
 import type { Schema } from '../../schema/types.js';
+import { auth } from '../../schema/auth-reference.js';
+import {
+	setAuthRegistry,
+	resetAuthRegistryCache,
+	introspectAuthModule
+} from '../../runtime/auth/index.js';
+import * as pgFixture from '../fixtures/auth/auth-schema.pg.js';
+import * as pluralPgFixture from '../fixtures/auth/auth-schema.plural.pg.js';
 
 // ─── Test fixtures ──────────────────────────────────────────────
 const mockUserSchema: Schema = {
@@ -84,6 +92,7 @@ describe('Schema System', () => {
 	let tempDir: string;
 
 	beforeEach(() => {
+		resetAuthRegistryCache();
 		tempDir = path.join(process.cwd(), 'test-output');
 		if (!fs.existsSync(tempDir)) {
 			fs.mkdirSync(tempDir, { recursive: true });
@@ -91,6 +100,7 @@ describe('Schema System', () => {
 	});
 
 	afterEach(() => {
+		resetAuthRegistryCache();
 		if (fs.existsSync(tempDir)) {
 			fs.rmSync(tempDir, { recursive: true, force: true });
 		}
@@ -148,7 +158,7 @@ describe('Schema System', () => {
 			const output = generator.generate();
 
 			// Import line
-			expect(output).toContain(`from 'drizzle-orm/pg-core'`);
+			expect(output).toContain(`from 'omni-svelte/drizzle/pg'`);
 			expect(output).toContain('serial');
 			expect(output).toContain('text');
 			expect(output).toContain('varchar');
@@ -175,6 +185,56 @@ describe('Schema System', () => {
 			expect(output).toContain(`updatedAt: timestamp('updated_at').defaultNow().notNull()`);
 		});
 
+		it('should not duplicate createdAt or updatedAt when explicitly defined in schema fields', () => {
+			const schemaWithExplicitTimestamps: Schema = {
+				name: 'audit_logs',
+				fields: {
+					id: { type: 'string', primary: true },
+					action: { type: 'string', required: true },
+					createdAt: { type: 'timestamp', required: true }
+				},
+				relations: {},
+				config: { timestamps: true }
+			};
+			const generator = new DrizzleGenerator(schemaWithExplicitTimestamps);
+			const output = generator.generate();
+
+			const createdAtMatches = output.match(/createdAt:\s*timestamp/g);
+			expect(createdAtMatches).toHaveLength(1);
+			expect(output).toContain(`updatedAt: timestamp('updated_at').defaultNow().notNull()`);
+		});
+
+		it('should still generate createdAt when createdAt field is a computed or getter field', () => {
+			const schemaWithComputedCreatedAt: Schema = {
+				name: 'items',
+				fields: {
+					id: { type: 'string', primary: true },
+					createdAt: { type: 'string', computed: true, get: () => 'now' }
+				},
+				relations: {},
+				config: { timestamps: true }
+			};
+			const generator = new DrizzleGenerator(schemaWithComputedCreatedAt);
+			const output = generator.generate();
+
+			expect(output).toContain(`createdAt: timestamp('created_at').defaultNow().notNull()`);
+		});
+
+		it('should properly escape quotes in string default values', () => {
+			const schemaWithQuotes: Schema = {
+				name: 'messages',
+				fields: {
+					id: { type: 'string', primary: true },
+					body: { type: 'text', default: "can't stop" }
+				},
+				relations: {}
+			};
+			const generator = new DrizzleGenerator(schemaWithQuotes);
+			const output = generator.generate();
+
+			expect(output).toContain(`.default("can't stop")`);
+		});
+
 		it('should generate indexes correctly', () => {
 			const generator = new DrizzleGenerator(mockUserSchema);
 			const output = generator.generate();
@@ -182,7 +242,7 @@ describe('Schema System', () => {
 			expect(output).toContain('users_email_idx');
 			expect(output).toContain('users_name_idx');
 			expect(output).toContain('users_active_idx');
-			expect(output).toContain(`index('users_email_idx').on(users.email)`);
+			expect(output).toContain(`index('users_email_idx').on(t.email)`);
 		});
 
 		it('should generate type exports', () => {
@@ -204,9 +264,339 @@ describe('Schema System', () => {
 			expect(outputs[0].type).toBe('drizzle');
 			expect(outputs[0].content).toContain('export const users = pgTable');
 			expect(outputs[0].content).toContain('export const posts = pgTable');
-			// Should import from drizzle-orm/pg-core exactly once
-			const importCount = (outputs[0].content.match(/from 'drizzle-orm\/pg-core'/g) || []).length;
+			// Should import from omni-svelte/drizzle/pg exactly once
+			const importCount = (outputs[0].content.match(/from 'omni-svelte\/drizzle\/pg'/g) || [])
+				.length;
 			expect(importCount).toBe(1);
+		});
+
+		// ── field.reference ──────────────────────────────────────────
+		it('should include integer in imports when reference field is present', () => {
+			const schema: Schema = {
+				name: 'comments',
+				fields: {
+					id: { type: 'serial', primary: true },
+					postId: { type: 'reference', target: () => mockPostSchema }
+				},
+				config: {}
+			};
+			const generator = new DrizzleGenerator(schema);
+			const output = generator.generate();
+			expect(output).toContain('integer');
+			expect(output).toContain(`from 'omni-svelte/drizzle/pg'`);
+		});
+
+		it('should generate integer column with .references() for reference fields', () => {
+			const schema: Schema = {
+				name: 'comments',
+				fields: {
+					id: { type: 'serial', primary: true },
+					postId: { type: 'reference', target: () => mockPostSchema }
+				},
+				config: {}
+			};
+			const generator = new DrizzleGenerator(schema);
+			const output = generator.generate();
+			expect(output).toContain(`integer('postId')`);
+			expect(output).toContain(`.references(() => posts.id)`);
+		});
+
+		it('should generate text column with .references() when referencing auth.user', () => {
+			const authRegistry = {
+				dialect: 'pg' as const,
+				schemas: introspectAuthModule(pgFixture, { dialect: 'pg', usePlural: false }),
+				hash: 'test-hash'
+			};
+			setAuthRegistry(authRegistry);
+
+			const schema: Schema = {
+				name: 'posts',
+				fields: {
+					id: { type: 'serial', primary: true },
+					authorId: { type: 'reference', target: () => auth.user, required: true }
+				},
+				config: {}
+			};
+			const generator = new DrizzleGenerator(schema);
+			const output = generator.generate();
+			expect(output).toContain("text('authorId')");
+			expect(output).toContain('.references(() => user.id)');
+			expect(output).toContain('.notNull()');
+		});
+
+		it('should generate uuid column with .references() when referencing schema with uuid PK', () => {
+			const uuidSchema: Schema = {
+				name: 'organizations',
+				fields: {
+					id: { type: 'uuid', primary: true }
+				},
+				config: {}
+			};
+			const schema: Schema = {
+				name: 'memberships',
+				fields: {
+					id: { type: 'serial', primary: true },
+					orgId: { type: 'reference', target: () => uuidSchema }
+				},
+				config: {}
+			};
+			const generator = new DrizzleGenerator(schema);
+			const output = generator.generate();
+			expect(output).toContain("uuid('orgId')");
+			expect(output).toContain('.references(() => organizations.id)');
+		});
+
+		it('should throw AUTH007 when .unsigned() is used on non-integer reference', () => {
+			const authRegistry = {
+				dialect: 'pg' as const,
+				schemas: introspectAuthModule(pgFixture, { dialect: 'pg', usePlural: false }),
+				hash: 'test-hash'
+			};
+			setAuthRegistry(authRegistry);
+
+			const schema: Schema = {
+				name: 'profiles',
+				fields: {
+					id: { type: 'serial', primary: true },
+					userId: { type: 'reference', target: () => auth.user, unsigned: true }
+				},
+				config: {}
+			};
+			const generator = new DrizzleGenerator(schema);
+			expect(() => generator.generate()).toThrowError(/\[AUTH007\]/);
+		});
+
+		it('should re-export auth tables in generateFiles when auth references are present', async () => {
+			const authRegistry = {
+				dialect: 'pg' as const,
+				schemas: introspectAuthModule(pgFixture, { dialect: 'pg', usePlural: false }),
+				hash: 'test-hash'
+			};
+			setAuthRegistry(authRegistry);
+
+			const schema: Schema = {
+				name: 'profiles',
+				fields: {
+					id: { type: 'serial', primary: true },
+					userId: { type: 'reference', target: () => auth.user, required: true }
+				},
+				config: {}
+			};
+			const generator = new DrizzleGenerator(schema);
+			const outputs = await generator.generateFiles([schema], {
+				format: 'single-file',
+				path: path.join(tempDir, 'schema.ts')
+			});
+
+			expect(outputs).toHaveLength(1);
+			expect(outputs[0].content).toContain("export * from '");
+			expect(outputs[0].content).toContain(".omni/auth-schema';");
+			expect(outputs[0].content).toContain("import { user } from '");
+		});
+
+		it('should emit direct auth import in per-schema format without export *', async () => {
+			const authRegistry = {
+				dialect: 'pg' as const,
+				schemas: introspectAuthModule(pgFixture, { dialect: 'pg', usePlural: false }),
+				hash: 'test-hash'
+			};
+			setAuthRegistry(authRegistry);
+
+			const schema: Schema = {
+				name: 'profiles',
+				fields: {
+					id: { type: 'serial', primary: true },
+					userId: { type: 'reference', target: () => auth.user, required: true }
+				},
+				config: {}
+			};
+			const generator = new DrizzleGenerator(schema);
+			const outputs = await generator.generateFiles([schema], {
+				format: 'per-schema',
+				path: path.join(tempDir, 'schemas')
+			});
+
+			expect(outputs).toHaveLength(1);
+			expect(outputs[0].content).toContain("import { user } from '");
+			expect(outputs[0].content).toContain(".omni/auth-schema';");
+			expect(outputs[0].content).not.toContain("export * from '");
+		});
+
+		it('should resolve auth relations using exportName when usePlural is true', async () => {
+			const authRegistry = {
+				dialect: 'pg' as const,
+				schemas: introspectAuthModule(pluralPgFixture, { dialect: 'pg', usePlural: true }),
+				hash: 'test-plural-hash'
+			};
+			setAuthRegistry(authRegistry);
+
+			const schema: Schema = {
+				name: 'posts',
+				fields: {
+					id: { type: 'serial', primary: true },
+					authorId: { type: 'reference', target: () => auth.user, required: true }
+				},
+				relations: {
+					author: { kind: 'belongsTo', target: () => auth.user }
+				},
+				config: {}
+			};
+			const generator = new DrizzleGenerator(schema);
+			const outputs = await generator.generateFiles([schema], {
+				format: 'per-schema',
+				path: path.join(tempDir, 'schemas')
+			});
+
+			expect(outputs).toHaveLength(1);
+			// Must import `users` (the exportName), not `user`
+			expect(outputs[0].content).toContain("import { users } from '");
+			expect(outputs[0].content).not.toContain("import { user } from '");
+			expect(outputs[0].content).not.toContain("from './users'");
+			expect(outputs[0].content).toContain('r.one.users(');
+		});
+
+		// ── relations ────────────────────────────────────────────────
+		it('should generate correct belongsTo syntax with r.one.target', () => {
+			const schema: Schema = {
+				name: 'posts',
+				fields: { id: { type: 'serial', primary: true } },
+				relations: {
+					author: { kind: 'belongsTo', target: () => mockUserSchema }
+				},
+				config: {}
+			};
+			const internal = new DrizzleGenerator(schema).generateRelationsInternal();
+			// Must use r.one.users(), NOT r.posts.one(r.users, ...)
+			expect(internal).toContain('r.one.users(');
+			expect(internal).not.toContain('r.posts.one(');
+			// from/to not wrapped in arrays
+			expect(internal).toContain('from: r.posts.authorId,');
+			expect(internal).toContain('to: r.users.id,');
+		});
+
+		it('should use authorId as default FK name for belongsTo named "author"', () => {
+			const schema: Schema = {
+				name: 'posts',
+				fields: { id: { type: 'serial', primary: true } },
+				relations: {
+					author: { kind: 'belongsTo', target: () => mockUserSchema }
+				},
+				config: {}
+			};
+			const internal = new DrizzleGenerator(schema).generateRelationsInternal();
+			expect(internal).toContain('r.posts.authorId');
+		});
+
+		it('should respect via option for custom FK name in belongsTo', () => {
+			const schema: Schema = {
+				name: 'posts',
+				fields: { id: { type: 'serial', primary: true } },
+				relations: {
+					author: { kind: 'belongsTo', target: () => mockUserSchema, options: { via: 'writtenBy' } }
+				},
+				config: {}
+			};
+			const internal = new DrizzleGenerator(schema).generateRelationsInternal();
+			expect(internal).toContain('r.posts.writtenBy');
+		});
+
+		it('should generate correct hasMany syntax with r.many.target', () => {
+			const schema: Schema = {
+				name: 'users',
+				fields: { id: { type: 'serial', primary: true } },
+				relations: {
+					posts: { kind: 'hasMany', target: () => mockPostSchema }
+				},
+				config: {}
+			};
+			const internal = new DrizzleGenerator(schema).generateRelationsInternal();
+			// Must use r.many.posts(), NOT r.users.many(r.posts)
+			expect(internal).toContain('r.many.posts()');
+			expect(internal).not.toContain('r.users.many(');
+		});
+
+		it('should generate correct hasOne syntax with from/to FK direction', () => {
+			const profileSchema: Schema = {
+				name: 'profiles',
+				fields: { id: { type: 'serial', primary: true } },
+				config: {}
+			};
+			const schema: Schema = {
+				name: 'users',
+				fields: { id: { type: 'serial', primary: true } },
+				relations: {
+					profile: { kind: 'hasOne', target: () => profileSchema }
+				},
+				config: {}
+			};
+			const internal = new DrizzleGenerator(schema).generateRelationsInternal();
+			// Must use r.one.profiles with FK on the target side
+			expect(internal).toContain('r.one.profiles(');
+			expect(internal).toContain('from: r.profiles.usersId,');
+			expect(internal).toContain('to: r.users.id,');
+			expect(internal).not.toContain('r.users.one(');
+		});
+
+		it('should emit a TODO comment for morphTo/morphMany (not yet supported)', () => {
+			const schema: Schema = {
+				name: 'comments',
+				fields: { id: { type: 'serial', primary: true } },
+				relations: {
+					commentable: { kind: 'morphTo', options: { types: {} } }
+				},
+				config: {}
+			};
+			const internal = new DrizzleGenerator(schema).generateRelationsInternal();
+			expect(internal).toContain('TODO');
+			expect(internal).toContain('morphTo');
+		});
+
+		it('should emit defineRelations block in single-file output when schemas have relations', async () => {
+			const userSchema: Schema = {
+				name: 'users',
+				fields: { id: { type: 'serial', primary: true } },
+				relations: {
+					posts: { kind: 'hasMany', target: () => postSchemaWithRel }
+				},
+				config: {}
+			};
+			const postSchemaWithRel: Schema = {
+				name: 'posts',
+				fields: {
+					id: { type: 'serial', primary: true },
+					authorId: { type: 'integer', required: true }
+				},
+				relations: {
+					author: { kind: 'belongsTo', target: () => userSchema }
+				},
+				config: {}
+			};
+
+			const generator = new DrizzleGenerator(userSchema);
+			const outputs = await generator.generateFiles([userSchema, postSchemaWithRel], {
+				format: 'single-file',
+				path: path.join(tempDir, 'schema.ts')
+			});
+
+			const content = outputs[0].content;
+			expect(content).toContain(`import { defineRelations } from 'omni-svelte/drizzle/pg'`);
+			expect(content).toContain('schemaRelations = defineRelations(');
+			expect(content).toContain('users, posts');
+			// Correct Drizzle 1.0 syntax
+			expect(content).toContain('r.many.posts()');
+			expect(content).toContain('r.one.users(');
+			// Must NOT contain old wrong syntax
+			expect(content).not.toContain('r.users.many(');
+			expect(content).not.toContain('r.posts.one(');
+		});
+
+		it('should not emit defineRelations block when no schemas have relations', async () => {
+			const generator = new DrizzleGenerator(mockUserSchema);
+			const outputs = await generator.generateFiles([mockUserSchema, mockPostSchema], {
+				format: 'single-file',
+				path: path.join(tempDir, 'schema.ts')
+			});
+			expect(outputs[0].content).not.toContain('defineRelations');
 		});
 	});
 
@@ -255,6 +645,41 @@ describe('Schema System', () => {
 			expect(importMatches).toHaveLength(1);
 		});
 
+		it('should generate string validator for reference to auth.user', () => {
+			const authRegistry = {
+				dialect: 'pg' as const,
+				schemas: introspectAuthModule(pgFixture, { dialect: 'pg', usePlural: false }),
+				hash: 'test-hash'
+			};
+			setAuthRegistry(authRegistry);
+
+			const schema: Schema = {
+				name: 'posts',
+				fields: {
+					id: { type: 'serial', primary: true },
+					authorId: { type: 'reference', target: () => auth.user, required: true }
+				},
+				config: {}
+			};
+			const generator = new ZodGenerator(schema);
+			const content = generator.generate();
+			expect(content).toContain('authorId: z.string()');
+		});
+
+		it('should generate number validator for reference to serial user schema', () => {
+			const schema: Schema = {
+				name: 'comments',
+				fields: {
+					id: { type: 'serial', primary: true },
+					postId: { type: 'reference', target: () => mockPostSchema, required: true }
+				},
+				config: {}
+			};
+			const generator = new ZodGenerator(schema);
+			const content = generator.generate();
+			expect(content).toContain('postId: z.number().int()');
+		});
+
 		it('should generate per-schema files', async () => {
 			const generator = new ZodGenerator(mockUserSchema);
 			const outputs = await generator.generateFiles([mockUserSchema, mockPostSchema], {
@@ -270,6 +695,22 @@ describe('Schema System', () => {
 
 	// ─── ModelGenerator ───────────────────────────────────────────
 	describe('ModelGenerator', () => {
+		it('should generate relationships object correctly', () => {
+			const schemaWithRelations = {
+				...mockUserSchema,
+				relations: { posts: { kind: 'hasMany', target: () => ({ name: 'posts' }) } }
+			};
+			const generator = new ModelGenerator(schemaWithRelations);
+			const content = generator.generate();
+
+			expect(content).toContain('static relationships =');
+			expect(content).toContain('"posts":');
+			expect(content).toContain('"type": "hasMany"');
+			expect(content).toContain('"model": "posts"');
+			expect(content).toContain('"foreignKey": "usersId"');
+			expect(content).toContain('"localKey": "id"');
+		});
+
 		it('should generate model with correct class name', () => {
 			const generator = new ModelGenerator(mockUserSchema);
 			const content = generator.generate();

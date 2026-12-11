@@ -7,80 +7,91 @@ order: 4
 
 # Relationships
 
-OmniSvelte supports four relationship types, all defined in your schema options and resolved via `.with()` eager loading.
+OmniSvelte supports fluent relationships defined directly in your schema, powering both auto-generated Drizzle 1.0 relations (`defineRelations`) and ActiveRecord `.with()` eager loading.
 
 ## Defining relationships
 
+Relationships can be defined inline using the `relation.*` helpers in your schema definition:
+
 ```ts
 // src/lib/posts.schema.ts
-defineSchema('posts', fields, {
-  relationships: {
-    author:   { type: 'belongsTo',    model: 'users',    foreignKey: 'userId' },
-    comments: { type: 'hasMany',      model: 'comments', foreignKey: 'postId' },
-    tags:     { type: 'belongsToMany', through: 'postTags', model: 'tags',
-                foreignKey: 'postId', relatedKey: 'tagId' }
-  }
+import { defineSchema, field, relation } from 'omni-svelte/schema';
+import { userSchema } from './users.schema';
+import { commentSchema } from './comments.schema';
+
+export const postSchema = defineSchema(
+	'posts',
+	{
+		id: field.serial().primaryKey(),
+		title: field.string(255).required(),
+		authorId: field.integer().required(),
+
+		// Inline relations
+		author: relation.belongsTo(() => userSchema, { via: 'authorId' }),
+		comments: relation.hasMany(() => commentSchema)
+	},
+	{
+		timestamps: true
+	}
+);
+```
+
+## Relationship helpers
+
+### `relation.belongsTo`
+
+A record belongs to a parent record (foreign key on this table):
+
+```ts
+author: relation.belongsTo(() => userSchema, { via: 'authorId' });
+```
+
+_Generated Drizzle:_
+
+```ts
+author: r.one.users({
+	from: r.posts.authorId,
+	to: r.users.id
 });
 ```
 
-## Relationship types
+### `relation.hasMany`
 
-### `hasMany`
-
-One post has many comments:
+A record owns many child records (foreign key on target table):
 
 ```ts
-relationships: {
-  comments: {
-    type:       'hasMany',
-    model:      'comments',
-    foreignKey: 'postId'   // column on `comments` table
-  }
-}
+comments: relation.hasMany(() => commentSchema, { via: 'postId' });
 ```
 
-### `belongsTo`
-
-A comment belongs to one post:
+_Generated Drizzle:_
 
 ```ts
-relationships: {
-  post: {
-    type:       'belongsTo',
-    model:      'posts',
-    foreignKey: 'postId'   // column on THIS model's table
-  }
-}
+comments: r.many.comments();
 ```
 
-### `hasOne`
+### `relation.hasOne`
 
-A user has one profile:
+A record has exactly one child record (foreign key on target table):
 
 ```ts
-relationships: {
-  profile: {
-    type:       'hasOne',
-    model:      'profiles',
-    foreignKey: 'userId'
-  }
-}
+profile: relation.hasOne(() => profileSchema, { via: 'userId' });
 ```
 
-### `belongsToMany`
-
-Posts and tags through a pivot table:
+_Generated Drizzle:_
 
 ```ts
-relationships: {
-  tags: {
-    type:        'belongsToMany',
-    model:       'tags',
-    through:     'postTags',     // pivot table name
-    foreignKey:  'postId',
-    relatedKey:  'tagId'
-  }
-}
+profile: r.one.profiles({
+	from: r.profiles.userId,
+	to: r.posts.id
+});
+```
+
+### `relation.manyToMany`
+
+Records related through a pivot table:
+
+```ts
+tags: relation.manyToMany(() => tagSchema, { through: 'postTags' });
 ```
 
 ## Eager loading
@@ -95,17 +106,10 @@ const post = await Posts.with(['author']).find(1);
 const post = await Posts.with(['author', 'comments', 'tags']).find(1);
 
 // Nested (author with their profile)
-const post = await Posts
-  .with(['author.profile', 'comments.author'])
-  .find(1);
+const post = await Posts.with(['author.profile', 'comments.author']).find(1);
 
 // On query builder
-const posts = await Posts
-  .query()
-  .where('published', true)
-  .with(['author', 'tags'])
-  .limit(10)
-  .get();
+const posts = await Posts.query().where('published', true).with(['author', 'tags']).limit(10).get();
 ```
 
 ## Accessing related data
@@ -115,23 +119,19 @@ const post = await Posts.with(['author', 'comments', 'tags']).find(1);
 
 console.log(post.author.name);
 console.log(post.comments.length);
-console.log(post.tags.map(t => t.name));
+console.log(post.tags.map((t) => t.name));
 ```
 
 ## Querying through relationships
 
 ```ts
 // Posts where author is verified
-const posts = await Posts
-  .query()
-  .whereHas('author', q => q.where('verified', true))
-  .get();
+const posts = await Posts.query()
+	.whereHas('author', (q) => q.where('verified', true))
+	.get();
 
 // Count related
-const postsWithComments = await Posts
-  .query()
-  .withCount('comments')
-  .get();
+const postsWithComments = await Posts.query().withCount('comments').get();
 
 console.log(posts[0].commentsCount);
 ```

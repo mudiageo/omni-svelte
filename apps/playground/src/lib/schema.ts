@@ -1,133 +1,81 @@
-import { defineSchema } from 'omni-svelte/schema';
+import { defineSchema, field, relation, auth } from 'omni-svelte/schema';
 
-export const userSchema = defineSchema(
-	'users',
+export const profileSchema = defineSchema(
+	'profiles',
 	{
-		id: {
-			type: 'serial',
-			primary: true
-		},
+		id: field.serial().primaryKey(),
 
-		name: {
-			type: 'string',
-			length: 255,
-			required: true,
-			validation: {
-				min: 2,
-				max: 100,
-				message: 'Name must be between 2-100 characters'
-			}
-		},
+		// Identity (name, email, password) lives in the Better Auth `user` table.
+		// The profile only holds app-specific data and points at the auth user (text FK).
+		userId: field
+			.reference(() => auth.user)
+			.required()
+			.unique(),
+		user: relation.belongsTo(() => auth.user, {
+			via: 'userId',
+			inverse: { name: 'profile', kind: 'hasOne' }
+		}),
 
-		email: {
-			type: 'email',
-			unique: true,
-			required: true
-		},
+		bio: field.string().optional(),
 
-		password: {
-			type: 'password',
-			required: true,
-			validation: {
-				min: 8,
-				requireUppercase: true,
-				requireNumbers: true
-			},
-			hidden: true,
-			hash: 'bcrypt'
-		},
+		avatar: field.url().optional(), // Note: storage configuration might need custom extensions, omitted for basic demo
 
-		avatar: {
-			type: 'url',
-			optional: true,
-			storage: { type: 'local', path: 'avatars' }
-		},
-
-		settings: {
-			type: 'json',
-			default: '{}',
-			validation: {
+		settings: field
+			.json()
+			.default('{}')
+			.validate({
 				theme: 'string?',
 				notifications: 'boolean?',
 				language: { enum: ['en', 'es', 'fr'] }
-			}
-		},
+			}),
 
-		status: {
-			type: 'enum',
-			values: ['active', 'inactive', 'suspended'],
-			default: 'active'
-		},
-		active: {
-			type: 'boolean',
-			default: true
-		},
+		status: field.enum('active', 'inactive', 'suspended').default('active'),
 
-		fullName: {
-			type: 'string',
-			computed: true,
-			get: (record: { firstName: string; lastName: string }) =>
-				`${record.firstName} ${record.lastName}`.trim()
-		}
+		active: field.boolean().default(true),
+
+		posts: relation.hasMany(() => postSchema),
+		comments: relation.hasMany(() => commentSchema),
+		roles: relation.manyToMany(() => roleSchema, {
+			through: () => userRoleSchema,
+			sourceKey: 'userId',
+			targetKey: 'roleId'
+		})
 	},
 	{
 		timestamps: true,
-		indexes: ['email', ['name', 'active']],
+		indexes: [['userId'], ['status', 'active']],
 		fillable: 'auto',
 		hidden: 'auto',
-		validation: {
-			onCreate: ['name', 'email', 'password']
-		},
 		realtime: {
 			enabled: true,
 			events: ['created', 'updated'],
-			channels: (user: { id: number | string }) => [`users`, `user:${user.id}`]
+			channels: (profile: { id: number | string }) => [`profiles`, `profile:${profile.id}`]
 		}
 	}
 );
 
-export const User = userSchema.model;
+export const Profile = profileSchema.model;
+export const User = Profile;
 
 export const postSchema = defineSchema(
 	'posts',
 	{
-		title: {
-			type: 'string',
-			required: true,
-			validation: {
-				min: 1,
-				message: 'Title is required'
-			}
-		},
+		id: field.serial().primaryKey(),
 
-		content: {
-			type: 'string',
-			required: true,
-			validation: {
-				min: 1,
-				message: 'Content is required'
-			}
-		},
+		title: field.string().required().minLength(1, 'Title is required'),
 
-		user_id: {
-			type: 'integer',
-			validation: {
-				message: 'User ID must be an integer and positive'
-			}
-		},
-		author: {
-			type: 'belongsTo',
-			computed: true,
-			relationship: {
-				type: 'belongsTo',
-				model: 'users',
-				foreignKey: 'user_id',
-				localKey: 'id'
-			}
-		},
-		published: {
-			type: 'boolean'
-		}
+		content: field.string().required().minLength(1, 'Content is required'),
+
+		// Replaced integer with the new reference field type!
+		userId: field.reference(() => profileSchema),
+		ownerId: field.reference(() => auth.user).required(),
+
+		// New relations API
+		author: relation.belongsTo(() => profileSchema, { via: 'userId' }),
+
+		published: field.boolean(),
+
+		comments: relation.hasMany(() => commentSchema)
 	},
 	{
 		timestamps: true,
@@ -147,3 +95,50 @@ export const postSchema = defineSchema(
 );
 
 export const Post = postSchema.model;
+
+export const commentSchema = defineSchema(
+	'comments',
+	{
+		id: field.serial().primaryKey(),
+		content: field.string().required(),
+		postId: field.reference(() => postSchema),
+		authorId: field.reference(() => profileSchema),
+
+		post: relation.belongsTo(() => postSchema, { via: 'postId' }),
+		author: relation.belongsTo(() => profileSchema, { via: 'authorId' })
+	},
+	{
+		timestamps: true
+	}
+);
+
+export const Comment = commentSchema.model;
+
+export const roleSchema = defineSchema(
+	'roles',
+	{
+		id: field.serial().primaryKey(),
+		name: field.string().unique(),
+		users: relation.manyToMany(() => profileSchema, {
+			through: () => userRoleSchema,
+			sourceKey: 'roleId',
+			targetKey: 'userId'
+		})
+	},
+	{
+		timestamps: true
+	}
+);
+
+export const Role = roleSchema.model;
+
+export const userRoleSchema = defineSchema('userRoles', {
+	id: field.serial().primaryKey(),
+	userId: field.reference(() => profileSchema),
+	roleId: field.reference(() => roleSchema),
+
+	user: relation.belongsTo(() => profileSchema, { via: 'userId' }),
+	role: relation.belongsTo(() => roleSchema, { via: 'roleId' })
+});
+
+export const UserRole = userRoleSchema.model;

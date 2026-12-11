@@ -1,4 +1,5 @@
-import type { Handle, RequestEvent, ServerInit } from '@sveltejs/kit';
+import type { Handle, ServerInit } from '@sveltejs/kit/hooks';
+import type { RequestEvent } from '@sveltejs/kit';
 import { configureDatabase, getDatabase } from './database.js';
 import { QueryBuilder } from './query-builder.js';
 import type { DatabaseConfig } from './database.js';
@@ -26,7 +27,12 @@ export const registerModel = (name: string, modelClass: typeof Model) => {
 };
 
 export const getModel = (name: string): typeof Model | undefined => {
-	return modelRegistry.get(name);
+	return (
+		modelRegistry.get(name) ||
+		modelRegistry.get(`auth.${name}`) ||
+		modelRegistry.get(name.toLowerCase()) ||
+		modelRegistry.get(`auth.${name.toLowerCase()}`)
+	);
 };
 export const initDb = (config: DatabaseConfig) => {
 	// Initialize database connection

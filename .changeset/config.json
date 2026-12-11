@@ -1,10 +1,13 @@
 {
 	"$schema": "https://unpkg.com/@changesets/config/schema.json",
-	"changelog": ["@changesets/changelog-github", { "repo": "mudiageo/omni-svelte", "template": "\n- {summary} {ref}" }],
+	"changelog": [
+		"@changesets/changelog-github",
+		{ "repo": "mudiageo/omni-svelte", "template": "\n- {summary} {ref}" }
+	],
 	"commit": false,
 	"fixed": [],
 	"access": "public",
-	"baseBranch": "main",
+	"baseBranch": "version-0.3",
 	"updateInternalDependencies": "patch",
 	"ignore": ["playground", "docs"]
 }

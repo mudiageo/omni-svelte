@@ -1,5 +1,209 @@
 # omni-svelte
 
+## 0.3.0
+
+### Minor Changes
+
+- feat: add additionalFields mapping and file watcher triggers for auth schemas ([#83](https://github.com/mudiageo/omni-svelte/pull/83))
+
+- feat: add inverse relations support for auth tables in belongsTo and manyToMany ([#81](https://github.com/mudiageo/omni-svelte/pull/81))
+
+- feat: add policy-based authorization with definePolicy, can, and authorize ([#58](https://github.com/mudiageo/omni-svelte/pull/58))
+
+- feat: generate read-only models for auth tables and guard resource writes ([#80](https://github.com/mudiageo/omni-svelte/pull/80))
+
+- feat(schema): add auth reference api supporting auth schema and string references ([#78](https://github.com/mudiageo/omni-svelte/pull/78))
+
+- feat: add caching and distributed locking ([#67](https://github.com/mudiageo/omni-svelte/pull/67))
+
+- feat: add omni-svelte/drizzle barrel exports for pg, mysql, and sqlite and update schema generators ([#48](https://github.com/mudiageo/omni-svelte/pull/48))
+
+- breaking: upgrade drizzle-orm and drizzle-kit to 1.0.0-rc.4 ([#46](https://github.com/mudiageo/omni-svelte/pull/46))
+
+- breaking: migrate to SvelteKit 3 stable ([#70](https://github.com/mudiageo/omni-svelte/pull/70))
+
+- feat(cli): detect `ERR_PNPM_IGNORED_BUILDS` output and display actionable guidance to run `approve-builds` ([#73](https://github.com/mudiageo/omni-svelte/pull/73))
+
+- feat: re-export `drizzle-kit` from `omni-svelte/drizzle/kit` and update generated drizzle config to use it, preventing module resolution errors ([#72](https://github.com/mudiageo/omni-svelte/pull/72))
+
+- feat(schema): introduce new relations API (field.reference and relation.*) to support Drizzle 1.0 ([#47](https://github.com/mudiageo/omni-svelte/pull/47))
+
+- feat: pass fetched record to resource authorize context ([#61](https://github.com/mudiageo/omni-svelte/pull/61))
+
+- feat(auth): add auth registry to introspect better-auth drizzle schema ([#76](https://github.com/mudiageo/omni-svelte/pull/76))
+
+- breaking: replace `$lib` with `#lib` imports ([#70](https://github.com/mudiageo/omni-svelte/pull/70))
+
+- feat: add framework-level rate limiting for remote functions and routes ([#68](https://github.com/mudiageo/omni-svelte/pull/68))
+
+- feat(schema): infer foreign key column types from target primary keys ([#78](https://github.com/mudiageo/omni-svelte/pull/78))
+
+### Patch Changes
+
+- fix: provide default table types for auth references ([#86](https://github.com/mudiageo/omni-svelte/pull/86))
+
+- fix: change default schema parsing strategy from regex to ast to prevent nested object truncation ([#55](https://github.com/mudiageo/omni-svelte/pull/55))
+
+- fix(database): migrate to Drizzle 1.0 connection API to fix silent postgres-js fallback bugs ([#56](https://github.com/mudiageo/omni-svelte/pull/56))
+
+- fix(drizzle): avoid duplicate timestamp columns when explicitly defined in schema fields ([#86](https://github.com/mudiageo/omni-svelte/pull/86))
+
+- fix(schema): import isSystemRef and propagate non-AUTH002 diagnostics in reference fallback ([#84](https://github.com/mudiageo/omni-svelte/pull/84))
+
+- fix(cli): automatically configure `allowBuilds` in `pnpm-workspace.yaml` for `@prisma/client` and `better-sqlite3` during `omni init` and `omni migrate` ([#73](https://github.com/mudiageo/omni-svelte/pull/73))
+
+- fix: include .omni/auth-schema in drizzle config and per-schema imports ([#79](https://github.com/mudiageo/omni-svelte/pull/79))
+
+- fix: synchronize persisted updated_at timestamp with in-memory model attributes on update ([#61](https://github.com/mudiageo/omni-svelte/pull/61))
+
+- fix(remote): add browser export condition to prevent importing server-only modules in client bundles ([#78](https://github.com/mudiageo/omni-svelte/pull/78))
+
+- fix: instantiate model before applying resource updates or deletes ([#61](https://github.com/mudiageo/omni-svelte/pull/61))
+
+- fix: defer relationship evaluation in dynamic models to support circular schemas ([#62](https://github.com/mudiageo/omni-svelte/pull/62))
+
+- fix(schema): append static hooks initialization to all generated model classes to prevent crashes on Model.create() ([#53](https://github.com/mudiageo/omni-svelte/pull/53))
+
+- fix(schema): update model generator to use schema.relations instead of field.relationship to support eager loading ([#49](https://github.com/mudiageo/omni-svelte/pull/49))
+
+- fix: inject relationships and declaration merging into generated models ([`654aee3`](https://github.com/mudiageo/omni-svelte/commit/654aee38029ab78f4fe95f58810f1e199411a168))
+
+- fix(schema): generate inline index definitions inside pgTable callback ([#46](https://github.com/mudiageo/omni-svelte/pull/46))
+
+- fix: register and export the Redis cache driver by default ([#88](https://github.com/mudiageo/omni-svelte/pull/88))
+
+- fix(schema): resolve unknown relation target and double nesting in drizzle generator ([#55](https://github.com/mudiageo/omni-svelte/pull/55))
+
+- fix: allow AST and Regex parsers to statically parse fluent field.* and relation.* APIs correctly and ignore comments ([#47](https://github.com/mudiageo/omni-svelte/pull/47))
+
+- feat: support reusable field helper functions in schema parsers ([#86](https://github.com/mudiageo/omni-svelte/pull/86))
+
+- refactor: move `drizzle-kit`, `@sveltejs/sv-utils`, and `empathic` to dependencies and directly export `defineConfig` in `./drizzle/kit` ([`63efd7f`](https://github.com/mudiageo/omni-svelte/commit/63efd7f3d7f8c55471f49a60affec442e38245f3))
+
+## 0.3.0-next.9
+
+### Patch Changes
+
+- fix: register and export the Redis cache driver by default ([#88](https://github.com/mudiageo/omni-svelte/pull/88))
+
+## 0.3.0-next.8
+
+### Minor Changes
+
+- feat: add additionalFields mapping and file watcher triggers for auth schemas ([#83](https://github.com/mudiageo/omni-svelte/pull/83))
+
+- feat: add inverse relations support for auth tables in belongsTo and manyToMany ([#81](https://github.com/mudiageo/omni-svelte/pull/81))
+
+### Patch Changes
+
+- fix: provide default table types for auth references ([#86](https://github.com/mudiageo/omni-svelte/pull/86))
+
+- fix(drizzle): avoid duplicate timestamp columns when explicitly defined in schema fields ([#86](https://github.com/mudiageo/omni-svelte/pull/86))
+
+- fix(schema): import isSystemRef and propagate non-AUTH002 diagnostics in reference fallback ([#84](https://github.com/mudiageo/omni-svelte/pull/84))
+
+- feat: support reusable field helper functions in schema parsers ([#86](https://github.com/mudiageo/omni-svelte/pull/86))
+
+## 0.3.0-next.7
+
+### Minor Changes
+
+- feat: generate read-only models for auth tables and guard resource writes ([#80](https://github.com/mudiageo/omni-svelte/pull/80))
+
+- feat(schema): add auth reference api supporting auth schema and string references ([#78](https://github.com/mudiageo/omni-svelte/pull/78))
+
+- feat(auth): add auth registry to introspect better-auth drizzle schema ([#76](https://github.com/mudiageo/omni-svelte/pull/76))
+
+- feat(schema): infer foreign key column types from target primary keys ([#78](https://github.com/mudiageo/omni-svelte/pull/78))
+
+### Patch Changes
+
+- fix: include .omni/auth-schema in drizzle config and per-schema imports ([#79](https://github.com/mudiageo/omni-svelte/pull/79))
+
+- fix(remote): add browser export condition to prevent importing server-only modules in client bundles ([#78](https://github.com/mudiageo/omni-svelte/pull/78))
+
+## 0.3.0-next.6
+
+### Patch Changes
+
+- refactor: move `drizzle-kit`, `@sveltejs/sv-utils`, and `empathic` to dependencies and directly export `defineConfig` in `./drizzle/kit` ([`63efd7f`](https://github.com/mudiageo/omni-svelte/commit/63efd7f3d7f8c55471f49a60affec442e38245f3))
+
+## 0.3.0-next.5
+
+### Minor Changes
+
+- feat(cli): detect `ERR_PNPM_IGNORED_BUILDS` output and display actionable guidance to run `approve-builds` ([#73](https://github.com/mudiageo/omni-svelte/pull/73))
+
+- feat: re-export `drizzle-kit` from `omni-svelte/drizzle/kit` and update generated drizzle config to use it, preventing module resolution errors ([#72](https://github.com/mudiageo/omni-svelte/pull/72))
+
+### Patch Changes
+
+- fix(cli): automatically configure `allowBuilds` in `pnpm-workspace.yaml` for `@prisma/client` and `better-sqlite3` during `omni init` and `omni migrate` ([#73](https://github.com/mudiageo/omni-svelte/pull/73))
+
+## 0.3.0-next.4
+
+### Minor Changes
+
+- breaking: migrate to SvelteKit 3 stable ([#70](https://github.com/mudiageo/omni-svelte/pull/70))
+
+- breaking: replace `$lib` with `#lib` imports ([#70](https://github.com/mudiageo/omni-svelte/pull/70))
+
+## 0.3.0-next.3
+
+### Minor Changes
+
+- feat: add policy-based authorization with definePolicy, can, and authorize ([#58](https://github.com/mudiageo/omni-svelte/pull/58))
+
+- feat: add caching and distributed locking ([#67](https://github.com/mudiageo/omni-svelte/pull/67))
+
+- feat: pass fetched record to resource authorize context ([#61](https://github.com/mudiageo/omni-svelte/pull/61))
+
+- feat: add framework-level rate limiting for remote functions and routes ([#68](https://github.com/mudiageo/omni-svelte/pull/68))
+
+### Patch Changes
+
+- fix: synchronize persisted updated_at timestamp with in-memory model attributes on update ([#61](https://github.com/mudiageo/omni-svelte/pull/61))
+
+- fix: instantiate model before applying resource updates or deletes ([#61](https://github.com/mudiageo/omni-svelte/pull/61))
+
+## 0.3.0-next.2
+
+### Patch Changes
+
+- fix: defer relationship evaluation in dynamic models to support circular schemas ([#62](https://github.com/mudiageo/omni-svelte/pull/62))
+
+- fix: inject relationships and declaration merging into generated models ([`654aee3`](https://github.com/mudiageo/omni-svelte/commit/654aee38029ab78f4fe95f58810f1e199411a168))
+
+## 0.3.0-next.1
+
+### Patch Changes
+
+- fix: change default schema parsing strategy from regex to ast to prevent nested object truncation ([#55](https://github.com/mudiageo/omni-svelte/pull/55))
+
+- fix(database): migrate to Drizzle 1.0 connection API to fix silent postgres-js fallback bugs ([#56](https://github.com/mudiageo/omni-svelte/pull/56))
+
+- fix(schema): resolve unknown relation target and double nesting in drizzle generator ([#55](https://github.com/mudiageo/omni-svelte/pull/55))
+
+## 0.3.0-next.0
+
+### Minor Changes
+
+- feat: add omni-svelte/drizzle barrel exports for pg, mysql, and sqlite and update schema generators ([#48](https://github.com/mudiageo/omni-svelte/pull/48))
+
+- breaking: upgrade drizzle-orm and drizzle-kit to 1.0.0-rc.4 ([#46](https://github.com/mudiageo/omni-svelte/pull/46))
+
+- feat(schema): introduce new relations API (field.reference and relation.*) to support Drizzle 1.0 ([#47](https://github.com/mudiageo/omni-svelte/pull/47))
+
+### Patch Changes
+
+- fix(schema): append static hooks initialization to all generated model classes to prevent crashes on Model.create() ([#53](https://github.com/mudiageo/omni-svelte/pull/53))
+
+- fix(schema): update model generator to use schema.relations instead of field.relationship to support eager loading ([#49](https://github.com/mudiageo/omni-svelte/pull/49))
+
+- fix(schema): generate inline index definitions inside pgTable callback ([#46](https://github.com/mudiageo/omni-svelte/pull/46))
+
+- fix: allow AST and Regex parsers to statically parse fluent field.* and relation.* APIs correctly and ignore comments ([#47](https://github.com/mudiageo/omni-svelte/pull/47))
+
 ## 0.2.3
 
 ### Patch Changes
