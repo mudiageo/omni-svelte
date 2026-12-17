@@ -1,5 +1,11 @@
 # omni-svelte
 
+## 0.3.1
+
+### Patch Changes
+
+- fix(cache): preserve TTL when incrementing Redis cache keys ([#98](https://github.com/mudiageo/omni-svelte/pull/98))
+
 ## 0.3.0
 
 ### Minor Changes
