@@ -7,7 +7,7 @@
 	"commit": false,
 	"fixed": [],
 	"access": "public",
-	"baseBranch": "main",
+	"baseBranch": "next",
 	"updateInternalDependencies": "patch",
 	"ignore": ["playground", "docs"]
 }
