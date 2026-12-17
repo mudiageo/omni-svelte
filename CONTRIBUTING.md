@@ -146,134 +146,136 @@ Follow the interactive prompts to select the affected packages and write a chang
 
 Releases are fully automated via [Changesets](https://github.com/changesets/changesets) and GitHub Actions:
 
-1. Changesets from merged PRs accumulate on `main`.
+1. Changesets from merged PRs accumulate on `main` (or on a temporary prerelease branch like `next` during a prerelease cycle).
 2. The release workflow opens a **"Version Packages"** PR.
 3. When that PR is merged, all changed packages are published to npm.
 
 Maintainers handle releases — contributors only need to add a changeset to their PR.
 
-### Maintainer Prerelease Workflow (Dual-Branch Strategy)
+### Branch strategy
 
-This documents the official maintainer workflow for developing a future version (e.g., `v0.3.0`) in a prerelease state, while keeping the `main` branch clean and available for regular stable patches.
+- **`main`**: stable branch and source of truth. Patch/minor stable releases are cut from `main` (`@latest`).
+- **`next`**: temporary prerelease branch used only while actively preparing a prerelease line (for example `0.4.0-next.x`, published to `@next`). Merge back to `main` and delete it when the stable release is cut.
+- **`version-<major>`** (e.g. `version-1`): long-lived maintenance branch only for a previous major line once a new major is in development.
 
-**Overview**
+### Maintainer prerelease workflow (`next` branch)
 
-- **`main`**: The default, stable branch. All releases from here are published to the `@latest` tag on npm.
-- **`version-X`** (e.g., `version-0.3`): The dedicated prerelease branch. All releases from here are published to the `@next` tag on npm.
+Use this when developing a future minor/major release in prerelease mode while keeping `main` available for stable patches.
 
-#### Phase 1: Starting a New Prerelease Cycle
+#### Phase 1: Start a prerelease cycle
 
-When starting work on the next major/minor release, create a dedicated branch and configure it for prerelease mode.
-
-1. **Create the branch**
+1. **Create the prerelease branch from `main`**
 
    ```bash
    git checkout main
    git pull origin main
-   git checkout -b version-0.3
+   git checkout -b next
    ```
 
-2. **Update the Changesets `baseBranch`**
-   In `.changeset/config.json`, change `baseBranch` to your new branch. This ensures `pnpm changeset` calculates differences correctly for PRs targeting this branch instead of checking against `main`.
+2. **Temporarily point Changesets at `next`**
+
+   In `.changeset/config.json`, set `baseBranch` to `next` so `pnpm changeset` and the Version Packages PR target the prerelease branch:
 
    ```diff
    - "baseBranch": "main"
-   + "baseBranch": "version-0.3"
+   + "baseBranch": "next"
    ```
 
-3. **Update GitHub Actions**
-   In `.github/workflows/release.yml`, add the new branch so that the Changesets release action triggers when PRs are merged.
+3. **Update GitHub Actions to run on `next`**
+
+   In `.github/workflows/release.yml`, add `next`:
 
    ```diff
      on:
        push:
          branches:
            - main
-   +       - version-0.3
+   +       - next
    ```
 
-4. **Enter Prerelease Mode**
-   Run the CLI command to generate `.changeset/pre.json`:
+4. **Enter prerelease mode**
 
    ```bash
    pnpm changeset pre enter next
    ```
 
-5. **Commit and Push**
+5. **Commit and push**
+
    ```bash
    git add .changeset/config.json .changeset/pre.json .github/workflows/release.yml
-   git commit -m "chore: setup version-0.3 prerelease branch"
-   git push -u origin version-0.3
+   git commit -m "chore: start next prerelease cycle"
+   git push -u origin next
    ```
 
-#### Phase 2: Concurrent Development
+#### Phase 2: Concurrent development
 
-With both branches active, maintainers can safely work on stable hotfixes and next-generation features simultaneously.
+**Stable patches / 0.3.x fixes**
 
-**Developing Stable Patches (Hotfixes)**
+- Target `main`.
+- Normal flow: feature/fix branch -> PR to `main` -> merge Version Packages PR to publish `@latest`.
 
-- **Target Branch**: `main`
-- **Workflow**:
-  1. Branch from `main` -> Fix bug -> `pnpm changeset` -> Merge PR to `main`.
-  2. The GitHub Action updates the automated **"Version Packages" PR**.
-  3. Merge the "Version Packages" PR to publish the standard version (e.g., `0.0.2` to `@latest`).
+**Next prerelease features**
 
-**Developing Next Features**
+- Target `next`.
+- Normal flow: feature/fix branch -> PR to `next` -> merge Version Packages PR to publish `-next.x` to `@next`.
 
-- **Target Branch**: `version-0.3`
-- **Workflow**:
-  1. Branch from `version-0.3` -> Add feature -> `pnpm changeset` -> Merge PR to `version-0.3`.
-  2. The GitHub Action updates the automated **"Version Packages" PR** with a `-next.x` suffix.
-  3. Merge the "Version Packages" PR to publish the prerelease version (e.g., `0.3.0-next.0` to `@next`).
-
-> **CRITICAL: Keeping Prerelease Updated**
-> Whenever a hotfix is merged into `main`, you **must** bring those changes into the prerelease branch so `v0.3` doesn't regress.
+> **Keep `next` in sync**
+> When a fix lands on `main`, merge `main` into `next` so the prerelease line doesn't regress:
 >
 > ```bash
-> git checkout version-0.3
-> git merge main
-> git push origin version-0.3
+> git checkout next
+> git pull origin next
+> git merge origin/main
+> git push origin next
 > ```
 >
-> _(Do **not** merge `version-0.3` back into `main` until Phase 3!)_
+> Do **not** merge `next` into `main` until you're ready for the stable release.
 
-#### Phase 3: Releasing to Stable
+#### Phase 3: Release stable and retire `next`
 
-When `v0.3.0` is complete, tested, and ready for official release, exit prerelease mode and merge back to `main`.
-
-1. **Revert Configurations**
-   On the `version-0.3` branch, revert `baseBranch` back to `main` in `.changeset/config.json`.
-
-   ```diff
-   - "baseBranch": "version-0.3"
-   + "baseBranch": "main"
-   ```
-
-2. **Exit Prerelease Mode**
+1. **Exit prerelease mode on `next`**
 
    ```bash
    pnpm changeset pre exit
    ```
 
-   _(This safely deletes `.changeset/pre.json` and stages the changesets for a final stable release)_
+2. **Restore config to target `main`**
 
-3. **Commit and Merge to Main**
+   In `.changeset/config.json`:
 
-   ```bash
-   git add .changeset
-   git commit -m "chore: exit prerelease mode"
-   git push origin version-0.3
+   ```diff
+   - "baseBranch": "next"
+   + "baseBranch": "main"
    ```
 
-   Open a Pull Request on GitHub to merge `version-0.3` into `main`.
+   Remove `next` from `.github/workflows/release.yml` unless you intentionally keep it for the next cycle.
 
-4. **Publish the Final Release**
-   Once merged to `main`, the Changesets Action will run. Because it no longer detects `pre.json`, it will strip the `-next.x` suffix and create a final "Version Packages" PR for `0.3.0`.
-   Merge that PR to publish `v0.3.0` to the `@latest` tag on npm!
+3. **Commit and open a PR to `main`**
 
-#### Common Pitfalls & Warnings
+   ```bash
+   git add .changeset .changeset/config.json .github/workflows/release.yml
+   git commit -m "chore: exit prerelease mode"
+   git push origin next
+   ```
 
-- **Forgetting `baseBranch`:** If you forget to set `baseBranch: "version-0.3"` in Phase 1, the `pnpm changeset` CLI on developer machines will compare their changes against `main`. This can cause the CLI to wrongly assume they touched files they didn't, generating inaccurate changeset prompts.
+   Open a PR from `next` -> `main`.
+
+4. **Publish stable**
+
+   After merging to `main`, the Changesets action will open a stable Version Packages PR (no `-next.x` suffix). Merge it to publish to `@latest`.
+
+5. **Delete `next`**
+
+   Delete the temporary `next` branch after the stable release is merged/published. Recreate it only for the next prerelease cycle.
+
+#### Major-version maintenance branches
+
+If you need to maintain an older major while developing the next major (for example, maintaining `1.x` while preparing `2.0`), create a long-lived `version-1` branch for that major line. Use the same temporary `next`-branch prerelease flow for upcoming releases; do not create `version-0.x`/`version-1.2` branches for routine minor/patch cycles.
+
+#### Common pitfalls
+
+- **Forgetting `baseBranch`:** if `baseBranch` is wrong, `pnpm changeset` / Version Packages will diff against the wrong branch and can produce confusing release PRs.
+- **Forgetting to sync `main` into `next`:** prerelease builds will miss stable hotfixes.
 
 ## Code style
 
