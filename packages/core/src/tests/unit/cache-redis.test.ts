@@ -92,7 +92,12 @@ const redisMockState = vi.hoisted(() => {
 				}
 			}
 			val = val + Number(by);
-			store.set(key, { value: JSON.stringify({ data: val }), expiresAt: entry?.expiresAt ?? null });
+			// Simulate Redis script semantics: plain SET clears TTL unless script preserves it.
+			const preservesTtl = _script.includes('PEXPIRE') || _script.includes('KEEPTTL');
+			store.set(key, {
+				value: JSON.stringify({ data: val }),
+				expiresAt: preservesTtl ? (entry?.expiresAt ?? null) : null
+			});
 			return String(val);
 		})
 	};
@@ -146,6 +151,18 @@ describe('Redis cache driver', () => {
 		expect(await store.increment('counter', 2)).toBe(2);
 		expect(await store.increment('counter', 3)).toBe(5);
 		expect(await store.decrement('counter', 1)).toBe(4);
+	});
+
+	it('preserves TTL when incrementing an existing key', async () => {
+		const store = new RedisCacheStore({});
+		await store.set('counter', 1, { ttl: 60 });
+
+		const value = await store.increment('counter');
+
+		expect(value).toBe(2);
+		const ttl = await store.ttl('counter');
+		expect(ttl).not.toBeNull();
+		expect(ttl as number).toBeGreaterThan(0);
 	});
 
 	it('supports tags and flushes tagged keys', async () => {

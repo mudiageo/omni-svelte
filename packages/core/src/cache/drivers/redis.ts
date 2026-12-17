@@ -75,7 +75,9 @@ export class RedisCacheStore implements CacheStore {
 		const script = `
       local current = redis.call('GET', KEYS[1])
       local val = 0
+      local pttl = -1
       if current then
+        pttl = redis.call('PTTL', KEYS[1])
         local ok, decoded = pcall(cjson.decode, current)
         if ok and decoded.data then
           val = tonumber(decoded.data) or 0
@@ -83,6 +85,9 @@ export class RedisCacheStore implements CacheStore {
       end
       val = val + tonumber(ARGV[1])
       redis.call('SET', KEYS[1], cjson.encode({ data = val }))
+      if pttl > 0 then
+        redis.call('PEXPIRE', KEYS[1], pttl)
+      end
       return tostring(val)
     `;
 		const res = await this.client.eval(script, 1, key, by);
