@@ -10,6 +10,7 @@ Transform SvelteKit into a powerhouse with enterprise-grade features out of the 
 
 [![npm](https://img.shields.io/npm/v/omni-svelte)](https://www.npmjs.com/package/omni-svelte)
 [![license](https://img.shields.io/github/license/mudiageo/omni-svelte)](../../LICENSE)
+[![pkg.pr.new](https://pkg.pr.new/badge/mudiageo/omni-svelte)](https://pkg.pr.new/~/mudiageo/omni-svelte)
 
 ---
 
