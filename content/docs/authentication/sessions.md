@@ -9,6 +9,22 @@ order: 6
 
 OmniSvelte uses Better-Auth's cookie-based session management, wired into SvelteKit's `handle` hook automatically.
 
+## Cookie prefix
+
+Session cookies are named `<prefix>.session_token`. Use `advanced.cookiePrefix` to namespace them — useful when multiple apps share a domain, or to give staff/admin sessions a distinct prefix:
+
+```js
+omni: {
+	auth: {
+		advanced: {
+			cookiePrefix: 'mc-admin'; // cookie becomes mc-admin.session_token
+		}
+	}
+}
+```
+
+The prefix must be ASCII (letters, digits, hyphens). The default is `better-auth`.
+
 ## How sessions work
 
 1. On sign-in, Better-Auth creates a session row in the `sessions` table and sets a signed HTTP-only cookie.
