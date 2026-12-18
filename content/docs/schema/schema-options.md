@@ -52,6 +52,30 @@ indexes: [
 ];
 ```
 
+For unique, named, or partial (filtered) indexes, use the object form:
+
+```ts
+indexes: [
+	{ fields: ['orgId', 'userId'], unique: true },
+	{
+		name: 'active_memberships',
+		fields: ['orgId', 'userId'],
+		unique: true,
+		where: 'deleted_at IS NULL' // raw SQL predicate, emitted as .where(sql`...`)
+	}
+];
+```
+
+| Property | Type                                | Description                                                 |
+| -------- | ----------------------------------- | ----------------------------------------------------------- |
+| `name`   | `string`                            | Custom index name (defaults to `<table>_<fields...>_idx`)   |
+| `fields` | `string[]`                          | Columns to index, in order (composite indexes supported)    |
+| `unique` | `boolean`                           | Create a unique index instead of a regular one              |
+| `where`  | `string`                            | Raw SQL predicate for a partial index (no bound parameters) |
+| `type`   | `'btree' \| 'hash' \| 'gin' \| ...` | Index access method (where supported by the database)       |
+
+> `where` is a raw SQL predicate string, e.g. `deleted_at IS NULL`. It is emitted directly as a Drizzle `sql` template fragment, so do not interpolate untrusted input.
+
 ## `realtime`
 
 Requires the realtime feature (planned). When enabled, OmniSvelte broadcasts WebSocket events on model changes to the specified channels.
