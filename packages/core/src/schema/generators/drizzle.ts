@@ -21,6 +21,8 @@ const {
 	boolean,
 	timestamp,
 	json,
+	jsonb,
+	uuid,
 	pgEnum,
 	index,
 	uniqueIndex
@@ -95,14 +97,23 @@ function generateColumn(
 			column = boolean(fieldName);
 			break;
 		case 'date':
+			column = timestamp(fieldName);
+			break;
 		case 'timestamp':
 		case 'datetime':
-			column = timestamp(fieldName);
+		case 'timestamptz':
+			column = timestamp(fieldName, field.withTimezone ? { withTimezone: true } : undefined);
 			break;
 		case 'json':
 		case 'array':
 		case 'richtext':
 			column = json(fieldName);
+			break;
+		case 'jsonb':
+			column = jsonb(fieldName);
+			break;
+		case 'uuid':
+			column = uuid(fieldName);
 			break;
 		case 'enum':
 			const enumName = `${fieldName}Enum`;
@@ -171,7 +182,9 @@ function generateColumn(
 	if (field.required && !field.primary) {
 		column = column.notNull();
 	}
-	if (field.default !== undefined) {
+	if (field.defaultRandom) {
+		column = column.defaultRandom();
+	} else if (field.default !== undefined) {
 		column = column.default(field.default);
 	}
 

@@ -163,6 +163,7 @@ function generateZodField(
 			break;
 		case 'date':
 		case 'timestamp':
+		case 'timestamptz':
 		case 'datetime':
 			zodField = z.date();
 			if (field.validation?.min) {
@@ -177,10 +178,14 @@ function generateZodField(
 			}
 			break;
 		case 'json':
+		case 'jsonb':
 			zodField = z.object({});
 			if (field.validation) {
 				zodField = generateNestedValidation(field.validation);
 			}
+			break;
+		case 'uuid':
+			zodField = z.string().uuid();
 			break;
 		case 'enum':
 			if (field.values) {
@@ -433,14 +438,19 @@ export type ${this.capitalize(tableName)}Update = z.infer<typeof ${tableName}Upd
 				break;
 			case 'date':
 			case 'timestamp':
+			case 'timestamptz':
 			case 'datetime':
 				validation = 'z.date()';
 				break;
 			case 'json':
+			case 'jsonb':
 				validation = 'z.record(z.string(), z.any())';
 				if (field.validation?.schema) {
 					validation = field.validation.schema;
 				}
+				break;
+			case 'uuid':
+				validation = 'z.string().uuid()';
 				break;
 			case 'money':
 				validation = 'z.number().positive()';
