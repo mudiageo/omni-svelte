@@ -79,10 +79,19 @@ export interface ValidationRules {
 	[key: string]: any;
 }
 
+export interface IndexDefinitionConfig {
+	name?: string;
+	fields: string[];
+	unique?: boolean;
+	/** Raw SQL predicate for a partial index, e.g. "deleted_at IS NULL". */
+	where?: string;
+	type?: 'btree' | 'hash' | 'gin' | 'gist' | string;
+}
+
 export interface SchemaDefinitionConfig {
 	timestamps?: boolean;
 	softDeletes?: boolean;
-	indexes?: (string | string[] | { fields: string[]; type?: string; unique?: boolean })[];
+	indexes?: (string | string[] | IndexDefinitionConfig)[];
 	fillable?: 'auto' | string[];
 	hidden?: 'auto' | string[];
 	validation?: {

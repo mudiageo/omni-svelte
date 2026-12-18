@@ -204,7 +204,13 @@ function generateIndexes(schema: Schema, table: any) {
 		} else {
 			// Advanced index
 			const columns = index.fields.map((field) => table[field]);
-			indexes.push({ on: columns, type: index.type });
+			indexes.push({
+				name: index.name,
+				on: columns,
+				type: index.type,
+				unique: index.unique,
+				where: index.where
+			});
 		}
 	});
 
@@ -615,6 +621,17 @@ ${allTypes.join('\n\n')}`;
 		if (this.schema.config?.indexes?.length) {
 			types.add('index');
 			types.add('uniqueIndex');
+			// Partial/filtered indexes emit .where(sql`...`) predicates.
+			if (
+				this.schema.config.indexes.some(
+					(index) =>
+						typeof index === 'object' &&
+						!Array.isArray(index) &&
+						typeof (index as any).where === 'string'
+				)
+			) {
+				types.add('sql');
+			}
 		}
 
 		return `import { ${Array.from(types).join(', ')} } from 'omni-svelte/drizzle/${this.databaseType}';`;
@@ -658,6 +675,8 @@ ${allTypes.join('\n\n')}`;
 			const indexDefs = this.schema.config.indexes.map((index) => {
 				let indexFields: string[];
 				let isUnique = false;
+				let customName: string | undefined;
+				let where: string | undefined;
 
 				if (typeof index === 'string') {
 					indexFields = [index];
@@ -666,15 +685,20 @@ ${allTypes.join('\n\n')}`;
 				} else {
 					indexFields = index.fields;
 					isUnique = index.unique === true;
+					customName = index.name;
+					where = index.where;
 				}
 
-				const indexName = `${tableName}_${indexFields.join('_')}_idx`;
+				const indexName = customName || `${tableName}_${indexFields.join('_')}_idx`;
 				const fields = indexFields.map((field) => `t.${field}`).join(', ');
+				// Raw SQL predicate for partial/filtered indexes. Use sql`...` so the
+				// expression is emitted as a Drizzle SQL fragment (no params supported).
+				const whereClause = where ? `.where(sql\`${where.replace(/`/g, '\\`')}\`)` : '';
 
 				if (isUnique) {
-					return `    uniqueIndex('${indexName}').on(${fields})`;
+					return `    uniqueIndex('${indexName}').on(${fields})${whereClause}`;
 				} else {
-					return `    index('${indexName}').on(${fields})`;
+					return `    index('${indexName}').on(${fields})${whereClause}`;
 				}
 			});
 
