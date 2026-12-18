@@ -61,6 +61,12 @@ export class FieldBuilder {
 		return this;
 	}
 
+	/** Use a database-generated random default (e.g. UUID). */
+	defaultRandom(): this {
+		this.def.defaultRandom = true;
+		return this;
+	}
+
 	/** Hide this field from `toJSON()` serialisation. */
 	hidden(): this {
 		this.def.hidden = true;
@@ -177,13 +183,30 @@ export const field = {
 	slug: () => make('slug'),
 
 	/** Timestamp / datetime column. */
-	timestamp: () => make('timestamp'),
+	timestamp: (options?: { withTimezone?: boolean }) => {
+		const b = make('timestamp');
+		if (options?.withTimezone) (b as any).def.withTimezone = true;
+		return b;
+	},
+
+	/** Timestamp with timezone column (Postgres timestamptz). */
+	timestamptz: () => {
+		const b = make('timestamptz');
+		(b as any).def.withTimezone = true;
+		return b;
+	},
 
 	/** Date column (maps to timestamp in Drizzle). */
 	date: () => make('date'),
 
 	/** JSON / object column. */
 	json: () => make('json'),
+
+	/** Binary JSON column (Postgres jsonb). */
+	jsonb: () => make('jsonb'),
+
+	/** UUID column. */
+	uuid: () => make('uuid'),
 
 	/** Monetary value — `decimal(10,2)`. */
 	money: () => make('money'),
