@@ -23,6 +23,7 @@
 		"@changesets/changelog-github": "1.0.0-next.8",
 		"@changesets/cli": "3.0.0-next.10",
 		"globals": "^17.4.0",
+		"pkg-pr-new": "^0.0.95",
 		"svelte": "^5.57.1",
 		"typescript": "^5.0.0",
 		"vite-plus": "catalog:"

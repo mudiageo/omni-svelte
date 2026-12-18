@@ -1,0 +1,46 @@
+name: Publish Preview Packages
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - next
+    tags:
+      - '!**'
+
+permissions: {}
+
+jobs:
+  preview:
+    name: Publish pkg.pr.new preview
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@8912a9102ac27614460f54aedde9e1e7f9aec20d # v6.0.5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared
+        run: pnpm --filter @omni-svelte/shared build
+
+      - name: Build plugins
+        run: pnpm --filter @omni-svelte/plugins build
+
+      - name: Build core
+        run: pnpm --filter omni-svelte build
+
+      # Only publish the public package. shared/plugins are private workspace deps.
+      - name: Publish preview package
+        run: pnpm exec pkg-pr-new publish --pnpm --packageManager=pnpm,npm ./packages/core
