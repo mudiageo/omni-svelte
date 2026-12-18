@@ -1,5 +1,11 @@
 # omni-svelte
 
+## 0.3.2-next.0
+
+### Patch Changes
+
+- feat: add pkg.pr.new preview package publishing for pull requests and `next`/`main` pushes so users can install and test unreleased changes ([#102](https://github.com/mudiageo/omni-svelte/pull/102))
+
 ## 0.3.1
 
 ### Patch Changes
