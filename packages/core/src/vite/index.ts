@@ -75,8 +75,13 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 
 	let userHooksServer: string | null = null;
 	let userHooksClient: string | null = null;
+	let userHooksServerExt: '.ts' | '.js' = '.ts';
+	let userHooksClientExt: '.ts' | '.js' = '.ts';
 	let schemaWatcher: FSWatcher | null = null;
 	const schemasRef = { current: [] as Schema[] }; // Use reference object for schemas
+
+	const virtualUserHooksServerId = () => `virtual:user-hooks/server${userHooksServerExt}`;
+	const virtualUserHooksClientId = () => `virtual:user-hooks/client${userHooksClientExt}`;
 
 	return {
 		name: 'omni-svelte',
@@ -165,22 +170,23 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 				return 'virtual:omni-svelte/hooks.client.js';
 			}
 
-			// Virtual module resolvers for user hooks only
-			if (id === 'virtual:user-hooks/server') return id;
-			if (id === 'virtual:user-hooks/client') return id;
+			// Virtual module resolvers for user hooks only.
+			// Keep the real file extension so TS hook files are parsed as TS (not JS).
+			if (id === virtualUserHooksServerId()) return id;
+			if (id === virtualUserHooksClientId()) return id;
 		},
 
 		load(id) {
 			if (id.endsWith('hooks.server.ts') || id.endsWith('hooks.server.js')) {
-				return generateServerHooks(omniConfig || options, userHooksServer);
+				return generateServerHooks(omniConfig || options, userHooksServer, userHooksServerExt);
 			}
 			if (id.endsWith('hooks.client.ts') || id.endsWith('hooks.client.js')) {
-				return generateClientHooks(omniConfig || options, userHooksClient);
+				return generateClientHooks(omniConfig || options, userHooksClient, userHooksClientExt);
 			}
-			if (id === 'virtual:user-hooks/server') {
+			if (id === virtualUserHooksServerId()) {
 				return userHooksServer || 'export const handle = null;';
 			}
-			if (id === 'virtual:user-hooks/client') {
+			if (id === virtualUserHooksClientId()) {
 				return (
 					userHooksClient || 'export const handleError = null; export const handleFetch = null;'
 				);
@@ -251,17 +257,23 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 
 		userHooksServer = null;
 		userHooksClient = null;
+		userHooksServerExt = '.ts';
+		userHooksClientExt = '.ts';
 
 		if (existsSync(serverHooksPath)) {
 			userHooksServer = readFileSync(serverHooksPath, 'utf-8');
+			userHooksServerExt = '.ts';
 		} else if (existsSync(serverHooksJsPath)) {
 			userHooksServer = readFileSync(serverHooksJsPath, 'utf-8');
+			userHooksServerExt = '.js';
 		}
 
 		if (existsSync(clientHooksPath)) {
 			userHooksClient = readFileSync(clientHooksPath, 'utf-8');
+			userHooksClientExt = '.ts';
 		} else if (existsSync(clientHooksJsPath)) {
 			userHooksClient = readFileSync(clientHooksJsPath, 'utf-8');
+			userHooksClientExt = '.js';
 		}
 	}
 }
@@ -543,7 +555,11 @@ const plugin_auth_schema_sync = (omniConfig: OmniConfig): Plugin => ({
 //In development use $pkg as import. During build replace with omni-svelte
 const pkg = 'omni-svelte';
 
-function generateServerHooks(omniConfig: OmniConfig, userHooksServer: string | null) {
+function generateServerHooks(
+	omniConfig: OmniConfig,
+	userHooksServer: string | null,
+	userHooksServerExt: '.ts' | '.js' = '.ts'
+) {
 	const hooks = [];
 	const imports = [];
 
@@ -582,10 +598,11 @@ function generateServerHooks(omniConfig: OmniConfig, userHooksServer: string | n
 	let userHooksPassthrough = '';
 
 	if (userHooksServer) {
-		// Create a virtual module for user hooks
-		userHooksImport = `import * as userHooks from 'virtual:user-hooks/server';`;
+		// Create a virtual module for user hooks (keep extension so TS parses as TS).
+		const userHooksModuleId = `virtual:user-hooks/server${userHooksServerExt}`;
+		userHooksImport = `import * as userHooks from '${userHooksModuleId}';`;
 		userHooksHandler = 'userHooks.handle';
-		userHooksPassthrough = `export * from 'virtual:user-hooks/server';`;
+		userHooksPassthrough = `export * from '${userHooksModuleId}';`;
 	}
 
 	const handleFunction = `
@@ -608,7 +625,11 @@ ${userHooksServer ? `if (typeof userHooks.init === 'function') await userHooks.i
 	return `${imports.join('\n')}\n${userHooksImport}\n\n${handleFunction}\n\n${initFunction}\n\n${userHooksPassthrough}`;
 }
 
-function generateClientHooks(omniConfig: OmniConfig, userHooksClient: string | null) {
+function generateClientHooks(
+	omniConfig: OmniConfig,
+	userHooksClient: string | null,
+	userHooksClientExt: '.ts' | '.js' = '.ts'
+) {
 	const hooks = [];
 	const imports = [];
 
@@ -632,9 +653,10 @@ function generateClientHooks(omniConfig: OmniConfig, userHooksClient: string | n
 	let userHooksPassthrough = '';
 
 	if (userHooksClient) {
-		userHooksImport = `import * as userHooks from 'virtual:user-hooks/client';`;
+		const userHooksModuleId = `virtual:user-hooks/client${userHooksClientExt}`;
+		userHooksImport = `import * as userHooks from '${userHooksModuleId}';`;
 		userHooksHandler = 'userHooks';
-		userHooksPassthrough = `export * from 'virtual:user-hooks/client';`;
+		userHooksPassthrough = `export * from '${userHooksModuleId}';`;
 	}
 
 	const hookFunctions = `
