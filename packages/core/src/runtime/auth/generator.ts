@@ -168,6 +168,10 @@ export default config;
 
 		configLines.push(`  enabled: true,`);
 
+		if (config.disableSignUp !== undefined) {
+			configLines.push(`  disableSignUp: ${config.disableSignUp},`);
+		}
+
 		if (config.requireEmailVerification !== undefined) {
 			configLines.push(`  requireEmailVerification: ${config.requireEmailVerification},`);
 		}
