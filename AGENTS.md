@@ -29,3 +29,12 @@ release. Add a tool name to select part of the graph. For example, run
 - [ ] If setup, runtime, or package-manager behavior looks wrong, run `vp env doctor` and include its output when asking for help.
 
 <!--VITE PLUS END-->
+
+## Maintainer workflow notes
+
+- Commits/PR titles: no scope (use `feat: ...`, not `feat(x): ...`) unless truly ambiguous.
+- Changesets: summary must start with `feat:`, `fix:`, `chore:`, or `breaking:` (no scope unless ambiguous).
+- Use `.github/pull_request_template.md` for PR bodies.
+- Give short in-progress updates while working (what you’re doing/blocker), not just a final dump.
+- Add tests and docs for new features.
+- Do not commit unrelated local/spec/generated files.

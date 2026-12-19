@@ -11,18 +11,21 @@ Complete reference for the `field.*` builder API.
 
 ## Core types
 
-| Builder                 | Drizzle column          | TypeScript type |
-| ----------------------- | ----------------------- | --------------- |
-| `field.serial()`        | `serial()`              | `number`        |
-| `field.string(length?)` | `varchar(n)` / `text()` | `string`        |
-| `field.integer()`       | `integer()`             | `number`        |
-| `field.boolean()`       | `boolean()`             | `boolean`       |
-| `field.timestamp()`     | `timestamp()`           | `Date`          |
-| `field.date()`          | `timestamp()`           | `Date`          |
-| `field.json()`          | `json()`                | `unknown`       |
-| `field.money()`         | `decimal(10,2)`         | `string`        |
-| `field.richtext()`      | `text()`                | `string`        |
-| `field.enum(...values)` | `pgEnum()`              | `union`         |
+| Builder                           | Drizzle column              | TypeScript type |
+| --------------------------------- | --------------------------- | --------------- |
+| `field.serial()`                  | `serial()`                  | `number`        |
+| `field.string(length?)`           | `varchar(n)` / `text()`     | `string`        |
+| `field.integer()`                 | `integer()`                 | `number`        |
+| `field.boolean()`                 | `boolean()`                 | `boolean`       |
+| `field.timestamp()`               | `timestamp()`               | `Date`          |
+| `field.timestamp({withTimezone})` | `timestamp({withTimezone})` | `Date`          |
+| `field.timestamptz()`             | `timestamp({withTimezone})` | `Date`          |
+| `field.date()`                    | `timestamp()`               | `Date`          |
+| `field.json()`                    | `json()`                    | `unknown`       |
+| `field.jsonb()`                   | `jsonb()`                   | `unknown`       |
+| `field.money()`                   | `decimal(10,2)`             | `string`        |
+| `field.richtext()`                | `text()`                    | `string`        |
+| `field.enum(...values)`           | `pgEnum()`                  | `union`         |
 
 ## Relation field type
 
@@ -81,13 +84,15 @@ Modifiers:
 
 These map to underlying column types but also configure model validation and hooks:
 
-| Builder            | Column   | Extra behaviour                    |
-| ------------------ | -------- | ---------------------------------- |
-| `field.email()`    | `text()` | Zod `.email()` validation          |
-| `field.password()` | `text()` | Auto-bcrypt via `.hash()` modifier |
-| `field.url()`      | `text()` | Zod `.url()` validation            |
-| `field.slug()`     | `text()` | Zod slug-format validation         |
-| `field.uuid()`     | `uuid()` | Auto `gen_random_uuid()` default   |
+| Builder                           | Column                              | Extra behaviour                                          |
+| --------------------------------- | ----------------------------------- | -------------------------------------------------------- |
+| `field.email()`                   | `text()`                            | Zod `.email()` validation                                |
+| `field.password()`                | `text()`                            | Auto-bcrypt via `.hash()` modifier                       |
+| `field.url()`                     | `text()`                            | Zod `.url()` validation                                  |
+| `field.slug()`                    | `text()`                            | Zod slug-format validation                               |
+| `field.uuid()`                    | `uuid()`                            | Auto `gen_random_uuid()` default with `.defaultRandom()` |
+| `field.timestamptz()`             | `timestamp({ withTimezone: true })` | Timezone-aware timestamp (Postgres `timestamptz`)        |
+| `field.timestamp({withTimezone})` | `timestamp({ withTimezone: true })` | Timezone-aware timestamp via option                      |
 
 ## Modifiers (chainable)
 
@@ -100,7 +105,7 @@ All modifiers return the same `FieldDefinition` and can chain in any order:
 .unique()            // .unique()
 .primaryKey()        // .primaryKey()
 .default(value)      // .default(value)
-.defaultRandom()     // .defaultRandom() — for uuid PKs
+.defaultRandom()     // .defaultRandom() — DB-generated random default (e.g. UUID PKs)
 .references(col)     // foreign key — 'table.column'
 
 // String-specific
@@ -142,4 +147,11 @@ bio: field.richtext().optional(),
 
 // JSON blob
 metadata: field.json().optional(),
+
+// Binary JSON (Postgres jsonb)
+settings: field.jsonb().optional(),
+
+// Timezone-aware timestamps
+createdAt: field.timestamptz().required(),
+updatedAt: field.timestamp({ withTimezone: true }).required(),
 ```
