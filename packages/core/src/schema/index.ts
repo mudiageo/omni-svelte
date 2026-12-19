@@ -27,6 +27,9 @@ export {
 	type VirtualRelation
 } from './virtual-relations.js';
 
+export { isNull, isNotNull, eq, ne, gt, gte, lt, lte, and, or } from './where.js';
+export type { IndexWhere, IndexWhereExpr, IndexWhereShorthand } from './where.js';
+
 export function defineSchema(
 	name: string,
 	definitions: Record<string, any>,

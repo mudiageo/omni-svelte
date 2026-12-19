@@ -1,6 +1,8 @@
 import * as pg from 'drizzle-orm/pg-core';
 import { relative, resolve, dirname } from 'node:path';
 import type { Schema, FieldDefinition, GeneratedOutput } from '../types.js';
+import type { IndexWhere, IndexWhereExpr, IndexWhereShorthand } from '../where.js';
+import { isIndexWhereExpr } from '../where.js';
 import { PathResolver } from '../utils/path-resolver.js';
 import {
 	resolveReference,
@@ -628,16 +630,11 @@ ${allTypes.join('\n\n')}`;
 		if (this.schema.config?.indexes?.length) {
 			types.add('index');
 			types.add('uniqueIndex');
-			// Partial/filtered indexes emit .where(sql`...`) predicates.
-			if (
-				this.schema.config.indexes.some(
-					(index) =>
-						typeof index === 'object' &&
-						!Array.isArray(index) &&
-						typeof (index as any).where === 'string'
-				)
-			) {
-				types.add('sql');
+			for (const index of this.schema.config.indexes) {
+				if (typeof index !== 'object' || Array.isArray(index) || !(index as any).where) continue;
+				for (const helper of collectIndexWhereHelpers((index as any).where)) {
+					types.add(helper);
+				}
 			}
 		}
 
@@ -683,7 +680,7 @@ ${allTypes.join('\n\n')}`;
 				let indexFields: string[];
 				let isUnique = false;
 				let customName: string | undefined;
-				let where: string | undefined;
+				let where: IndexWhere | undefined;
 
 				if (typeof index === 'string') {
 					indexFields = [index];
@@ -698,9 +695,7 @@ ${allTypes.join('\n\n')}`;
 
 				const indexName = customName || `${tableName}_${indexFields.join('_')}_idx`;
 				const fields = indexFields.map((field) => `t.${field}`).join(', ');
-				// Raw SQL predicate for partial/filtered indexes. Use sql`...` so the
-				// expression is emitted as a Drizzle SQL fragment (no params supported).
-				const whereClause = where ? `.where(sql\`${where.replace(/`/g, '\\`')}\`)` : '';
+				const whereClause = where ? `.where(${compileIndexWhere(where)})` : '';
 
 				if (isUnique) {
 					return `    uniqueIndex('${indexName}').on(${fields})${whereClause}`;
@@ -877,4 +872,81 @@ ${allTypes.join('\n\n')}`;
 	private capitalize(str: string): string {
 		return str.charAt(0).toUpperCase() + str.slice(1);
 	}
+}
+
+function escapeSqlString(value: string): string {
+	return value.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+}
+
+function escapeJsString(value: string): string {
+	return "'" + value.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+}
+
+function literal(value: IndexWhereValue): string {
+	if (value === null) return 'null';
+	if (typeof value === 'string') return escapeJsString(value);
+	if (typeof value === 'boolean' || typeof value === 'number') return String(value);
+	return escapeJsString(String(value));
+}
+
+function compileIndexWhereExpr(expr: IndexWhereExpr): string {
+	switch (expr.$op) {
+		case 'isNull':
+			return `isNull(t.${expr.field})`;
+		case 'isNotNull':
+			return `isNotNull(t.${expr.field})`;
+		case 'eq':
+			return `eq(t.${expr.field}, ${literal(expr.value)})`;
+		case 'ne':
+			return `ne(t.${expr.field}, ${literal(expr.value)})`;
+		case 'gt':
+			return `gt(t.${expr.field}, ${literal(expr.value)})`;
+		case 'gte':
+			return `gte(t.${expr.field}, ${literal(expr.value)})`;
+		case 'lt':
+			return `lt(t.${expr.field}, ${literal(expr.value)})`;
+		case 'lte':
+			return `lte(t.${expr.field}, ${literal(expr.value)})`;
+		case 'and':
+			return `and(${expr.args.map(compileIndexWhereExpr).join(', ')})`;
+		case 'or':
+			return `or(${expr.args.map(compileIndexWhereExpr).join(', ')})`;
+		default:
+			throw new Error(`Unknown index where operator: ${(expr as any).$op}`);
+	}
+}
+
+function compileIndexWhere(where: IndexWhere): string {
+	if (typeof where === 'string') {
+		return 'sql`' + escapeSqlString(where) + '`';
+	}
+	if (isIndexWhereExpr(where)) {
+		return compileIndexWhereExpr(where);
+	}
+	const entries = Object.entries(where as IndexWhereShorthand);
+	if (entries.length === 0) {
+		throw new Error('Index where object must have at least one field');
+	}
+	const parts = entries.map(([field, value]) =>
+		value === null ? `isNull(t.${field})` : `eq(t.${field}, ${literal(value)})`
+	);
+	return parts.length === 1 ? parts[0] : `and(${parts.join(', ')})`;
+}
+
+function collectIndexWhereHelpers(where: IndexWhere): string[] {
+	if (typeof where === 'string') return ['sql'];
+	if (isIndexWhereExpr(where)) return collectExprHelpers(where);
+	const entries = Object.entries(where as IndexWhereShorthand);
+	const helpers = new Set<string>();
+	for (const [, value] of entries) helpers.add(value === null ? 'isNull' : 'eq');
+	if (entries.length > 1) helpers.add('and');
+	return [...helpers];
+}
+
+function collectExprHelpers(expr: IndexWhereExpr): string[] {
+	const helpers = new Set<string>([expr.$op]);
+	if (expr.$op === 'and' || expr.$op === 'or') {
+		for (const child of expr.args) for (const h of collectExprHelpers(child)) helpers.add(h);
+	}
+	return [...helpers];
 }

@@ -4,6 +4,7 @@ import path from 'path';
 import { DrizzleGenerator } from '../../schema/generators/drizzle.js';
 import { SchemaParser } from '../../schema/parser.js';
 import { defineSchema, field } from '../../schema/index.js';
+import { and, eq, isNull } from '../../schema/where.js';
 import type { IndexDefinitionConfig } from '../../schema/types.js';
 
 const TEST_DIR = path.join(process.cwd(), 'test-schemas-indexes');
@@ -15,6 +16,7 @@ function makeSchema(indexes: IndexDefinitionConfig[] | string[]) {
 			id: field.serial().primaryKey(),
 			orgId: field.string(),
 			userId: field.string(),
+			status: field.string(),
 			deletedAt: field.timestamp()
 		},
 		{ indexes, timestamps: false }
@@ -32,47 +34,78 @@ describe('Partial / filtered indexes (PR 2)', () => {
 
 		expect(output).toContain(`index('memberships_orgId_idx').on(t.orgId)`);
 		expect(output).toContain(`index('memberships_orgId_userId_idx').on(t.orgId, t.userId)`);
+		expect(output).not.toContain('.where(');
 	});
 
-	it('generates a multi-column unique index', () => {
-		const indexes: IndexDefinitionConfig[] = [{ fields: ['orgId', 'userId'], unique: true }];
-		const output = new DrizzleGenerator(makeSchema(indexes)).generate();
-
-		expect(output).toContain(`uniqueIndex('memberships_orgId_userId_idx').on(t.orgId, t.userId)`);
-	});
-
-	it('generates a partial index with a raw SQL where predicate', () => {
-		const indexes: IndexDefinitionConfig[] = [
+	it('emits unique + partial index from raw SQL string (escape hatch)', () => {
+		const schema = makeSchema([
 			{ fields: ['orgId', 'userId'], unique: true, where: 'deleted_at IS NULL' }
-		];
-		const output = new DrizzleGenerator(makeSchema(indexes)).generate();
+		]);
+		const output = new DrizzleGenerator(schema).generate();
 
 		expect(output).toContain(
 			`uniqueIndex('memberships_orgId_userId_idx').on(t.orgId, t.userId).where(sql\`deleted_at IS NULL\`)`
 		);
 		expect(output).toContain('sql');
+		expect(output).toContain("from 'omni-svelte/drizzle/pg';");
 	});
 
-	it('honors a custom index name', () => {
-		const indexes: IndexDefinitionConfig[] = [
-			{ name: 'memberships_active_idx', fields: ['orgId'], where: 'deleted_at IS NULL' }
-		];
-		const output = new DrizzleGenerator(makeSchema(indexes)).generate();
+	it('emits partial index from shorthand object', () => {
+		const schema = makeSchema([
+			{ fields: ['orgId', 'userId'], unique: true, where: { deletedAt: null, status: 'active' } }
+		]);
+		const output = new DrizzleGenerator(schema).generate();
 
 		expect(output).toContain(
-			`index('memberships_active_idx').on(t.orgId).where(sql\`deleted_at IS NULL\`)`
+			`uniqueIndex('memberships_orgId_userId_idx').on(t.orgId, t.userId).where(and(isNull(t.deletedAt), eq(t.status, 'active')))`
+		);
+		expect(output).toContain('and');
+		expect(output).toContain('isNull');
+		expect(output).toContain('eq');
+		expect(output).toContain("from 'omni-svelte/drizzle/pg';");
+		expect(output).not.toMatch(/\bsql\b/);
+	});
+
+	it('emits partial index from helper descriptors', () => {
+		const schema = makeSchema([
+			{
+				fields: ['orgId', 'userId'],
+				unique: true,
+				where: and(isNull('deletedAt'), eq('status', 'active'))
+			}
+		]);
+		const output = new DrizzleGenerator(schema).generate();
+
+		expect(output).toContain(`.where(and(isNull(t.deletedAt), eq(t.status, 'active')))`);
+		expect(output).toContain('and, isNull, eq');
+	});
+
+	it('supports custom name and type alongside where', () => {
+		const schema = makeSchema([
+			{
+				name: 'active_membership_lookup',
+				fields: ['orgId', 'userId'],
+				unique: true,
+				type: 'btree',
+				where: { deletedAt: null }
+			}
+		]);
+		const output = new DrizzleGenerator(schema).generate();
+
+		expect(output).toContain(
+			`uniqueIndex('active_membership_lookup').on(t.orgId, t.userId).where(isNull(t.deletedAt))`
 		);
 	});
 
-	it('escapes backticks in a where predicate', () => {
-		const indexes: IndexDefinitionConfig[] = [{ fields: ['orgId'], where: 'status IS NOT NULL' }];
-		const output = new DrizzleGenerator(makeSchema(indexes)).generate();
-
-		expect(output).toContain('.where(sql`status IS NOT NULL`)');
+	it('does not add sql import when no index uses where', () => {
+		const schema = makeSchema([{ fields: ['orgId'], unique: false }]);
+		const output = new DrizzleGenerator(schema).generate();
+		expect(output).not.toContain(', sql');
+		expect(output).not.toContain('.where(');
 	});
 });
 
-describe('Index config parsing (PR 2)', () => {
+describe('SchemaParser index parsing (PR 2)', () => {
 	beforeEach(() => {
 		if (!fs.existsSync(TEST_DIR)) fs.mkdirSync(TEST_DIR, { recursive: true });
 	});
@@ -80,39 +113,62 @@ describe('Index config parsing (PR 2)', () => {
 		if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true, force: true });
 	});
 
-	it('parses string, array and object index formats with where', async () => {
-		const content = `
-import { defineSchema, field } from 'omni-svelte/schema';
+	it('parses object index definitions with string/raw and helper where forms', async () => {
+		const file = path.join(TEST_DIR, 'membership.schema.ts');
+		fs.writeFileSync(
+			file,
+			`
+import { defineSchema, field } from 'omni-svelte';
+import { and, eq, isNull } from 'omni-svelte/schema';
 
-export const memberships = defineSchema('memberships', {
-  id: field.serial().primaryKey(),
+export const membershipsSchema = defineSchema('memberships', {
   orgId: field.string(),
   userId: field.string(),
-  deletedAt: field.timestamp(),
+  status: field.string(),
+  deletedAt: field.timestamp()
 }, {
   timestamps: false,
   indexes: [
     'orgId',
-    ['orgId', 'userId'],
-    { name: 'active_memberships', fields: ['orgId', 'userId'], unique: true, where: 'deleted_at IS NULL' },
-  ],
+    { fields: ['orgId', 'userId'], unique: true, where: "deleted_at IS NULL" },
+    { fields: ['orgId', 'userId'], unique: true, where: { deletedAt: null, status: 'active' } },
+    { name: 'active_membership_lookup', fields: ['orgId', 'userId'], unique: true, where: and(isNull('deletedAt'), eq('status', 'active')) }
+  ]
 });
-`;
-		const file = path.join(TEST_DIR, 'memberships.schema.ts');
-		fs.writeFileSync(file, content);
+`
+		);
 
-		const parser = new SchemaParser({ parsing: { strategy: 'ast' } });
+		const parser = new SchemaParser({ parsing: { strategy: 'ast' } } as any);
 		const schemas = await parser.parseSchemas(file);
-
 		expect(schemas).toHaveLength(1);
-		const indexes = schemas[0].config.indexes!;
+
+		const indexes = schemas[0].config.indexes as any[];
 		expect(indexes[0]).toBe('orgId');
-		expect(indexes[1]).toEqual(['orgId', 'userId']);
-		expect(indexes[2]).toEqual({
-			name: 'active_memberships',
+		expect(indexes[1]).toMatchObject({
 			fields: ['orgId', 'userId'],
 			unique: true,
 			where: 'deleted_at IS NULL'
 		});
+		expect(indexes[2]).toMatchObject({
+			fields: ['orgId', 'userId'],
+			unique: true,
+			where: { deletedAt: null, status: 'active' }
+		});
+		expect(indexes[3]).toMatchObject({
+			name: 'active_membership_lookup',
+			fields: ['orgId', 'userId'],
+			unique: true
+		});
+		expect(indexes[3].where).toEqual({
+			$op: 'and',
+			args: [
+				{ $op: 'isNull', field: 'deletedAt' },
+				{ $op: 'eq', field: 'status', value: 'active' }
+			]
+		});
+
+		const output = new DrizzleGenerator(schemas[0]).generate();
+		expect(output).toContain('.where(sql`deleted_at IS NULL`)');
+		expect(output).toContain(".where(and(isNull(t.deletedAt), eq(t.status, 'active')))");
 	});
 });

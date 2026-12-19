@@ -55,26 +55,38 @@ indexes: [
 For unique, named, or partial (filtered) indexes, use the object form:
 
 ```ts
+import { and, eq, isNull } from 'omni-svelte/schema';
+
 indexes: [
 	{ fields: ['orgId', 'userId'], unique: true },
+
+	// Shorthand object -> isNull/eq/and helpers
+	{ fields: ['orgId', 'userId'], unique: true, where: { deletedAt: null, status: 'active' } },
+
+	// Drizzle-mirroring predicate helpers (serializable, codegen'd to real Drizzle helpers)
 	{
 		name: 'active_memberships',
 		fields: ['orgId', 'userId'],
 		unique: true,
-		where: 'deleted_at IS NULL' // raw SQL predicate, emitted as .where(sql`...`)
-	}
+		where: and(isNull('deletedAt'), eq('status', 'active'))
+	},
+
+	// Raw SQL escape hatch (emitted as sql`...`)
+	{ fields: ['orgId', 'userId'], unique: true, where: 'deleted_at IS NULL' }
 ];
 ```
 
-| Property | Type                                | Description                                                 |
-| -------- | ----------------------------------- | ----------------------------------------------------------- |
-| `name`   | `string`                            | Custom index name (defaults to `<table>_<fields...>_idx`)   |
-| `fields` | `string[]`                          | Columns to index, in order (composite indexes supported)    |
-| `unique` | `boolean`                           | Create a unique index instead of a regular one              |
-| `where`  | `string`                            | Raw SQL predicate for a partial index (no bound parameters) |
-| `type`   | `'btree' \| 'hash' \| 'gin' \| ...` | Index access method (where supported by the database)       |
+| Property | Type                                | Description                                                                                                                                                             |
+| -------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`   | `string`                            | Custom index name (defaults to `<table>_<fields...>_idx`)                                                                                                               |
+| `fields` | `string[]`                          | Columns to index, in order (composite indexes supported)                                                                                                                |
+| `unique` | `boolean`                           | Create a unique index instead of a regular one                                                                                                                          |
+| `where`  | `string \| object \| helper`        | Partial-index predicate. Prefer shorthand object (`{ deletedAt: null }`) or helpers (`isNull/eq/and/or/...`) for common cases; use a raw SQL string for escape hatches. |
+| `type`   | `'btree' \| 'hash' \| 'gin' \| ...` | Index access method (where supported by the database)                                                                                                                   |
 
-> `where` is a raw SQL predicate string, e.g. `deleted_at IS NULL`. It is emitted directly as a Drizzle `sql` template fragment, so do not interpolate untrusted input.
+Helper predicates are schema-field based (use field names like `'deletedAt'`, not table columns). Supported helpers: `isNull`, `isNotNull`, `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `and`, `or`.
+
+> Raw SQL `where` strings are emitted directly as Drizzle `sql` template fragments. Do not interpolate untrusted input.
 
 ## `realtime`
 
