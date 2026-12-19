@@ -5,6 +5,7 @@ import type { Relationship } from '../database/relationships.js';
 import type { RelationDefinition } from './relation.js';
 import type { defineSchema } from './index.js';
 import type { ResolvedReference, SystemSchemaRef } from './auth-reference.js';
+import type { IndexWhere } from './where.js';
 
 export type FieldType =
 	| 'string'
@@ -83,8 +84,16 @@ export interface IndexDefinitionConfig {
 	name?: string;
 	fields: string[];
 	unique?: boolean;
-	/** Raw SQL predicate for a partial index, e.g. "deleted_at IS NULL". */
-	where?: string;
+	/**
+	 * Partial-index predicate.
+	 *
+	 * Prefer the object shorthand or schema helpers for common cases:
+	 * - `{ deletedAt: null, status: 'active' }`
+	 * - `isNull('deletedAt')` / `eq('status', 'active')` / `and(...)`
+	 *
+	 * Raw SQL string is an escape hatch (emitted as sql`...`).
+	 */
+	where?: IndexWhere;
 	type?: 'btree' | 'hash' | 'gin' | 'gist' | string;
 }
 

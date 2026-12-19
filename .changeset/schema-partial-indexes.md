@@ -2,4 +2,4 @@
 'omni-svelte': minor
 ---
 
-feat: support partial and filtered indexes via the object index form with `name`, `unique`, and `where` SQL predicates
+feat: support partial and filtered indexes with a serializable `where` DSL (object shorthand + Drizzle-mirroring predicate helpers) plus a raw SQL string escape hatch

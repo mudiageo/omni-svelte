@@ -1067,8 +1067,52 @@ export class ASTSchemaParser implements ISchemaParser {
 			return obj;
 		}
 
+		// Parse index-where helper calls like isNull('deletedAt') / and(...)
+		if (ts.isCallExpression(node)) {
+			const callee = node.expression;
+			const name = ts.isIdentifier(callee) ? callee.text : undefined;
+			const ops = new Set([
+				'isNull',
+				'isNotNull',
+				'eq',
+				'ne',
+				'gt',
+				'gte',
+				'lt',
+				'lte',
+				'and',
+				'or'
+			]);
+			if (name && ops.has(name)) {
+				const args = node.arguments.map((a) => this.parsePropertyValue(a));
+				if (name === 'and' || name === 'or') {
+					return { $op: name, args };
+				}
+				if (name === 'isNull' || name === 'isNotNull') {
+					return { $op: name, field: String(args[0] ?? '') };
+				}
+				return { $op: name, field: String(args[0] ?? ''), value: (args[1] as any) ?? null };
+			}
+			return node.getText(this.sourceFile);
+		}
+
+		if (ts.isNoSubstitutionTemplateLiteral(node)) {
+			return node.text;
+		}
+
+		// Handle sql`...` tagged template (raw SQL escape hatch) as a string
+		if (ts.isTaggedTemplateExpression(node)) {
+			const tag = ts.isIdentifier(node.tag) ? node.tag.text : '';
+			if (tag === 'sql') {
+				const tpl = node.template;
+				if (ts.isNoSubstitutionTemplateLiteral(tpl)) return tpl.text;
+				return tpl.getText(this.sourceFile);
+			}
+			return node.getText(this.sourceFile);
+		}
+
 		// For template literals, identifiers, etc., return string representation
-		if (ts.isTemplateExpression(node) || ts.isIdentifier(node) || ts.isCallExpression(node)) {
+		if (ts.isTemplateExpression(node) || ts.isIdentifier(node)) {
 			return node.getText(this.sourceFile);
 		}
 
