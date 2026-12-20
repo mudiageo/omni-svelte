@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 import { SchemaParser } from '../../schema/parser.js';
 import fs from 'fs';
 import path from 'path';

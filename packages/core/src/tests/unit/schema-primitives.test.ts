@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vite-plus/test';
 import { defineSchema, field } from '../../schema/index.js';
 
 describe('Schema primitives (PR 1)', () => {
