@@ -14,6 +14,9 @@ import { buildAuthRegistry } from '../runtime/auth/registry.js';
 import { omniMigrationsPlugin } from './migrations.js';
 import type { KitConfig } from '@sveltejs/kit';
 
+// In development use pkg as import so svelte-package does not rewrite generated strings to relative paths
+const pkg = 'omni-svelte';
+
 /**
  * Returns the omni-svelte Vite plugins **without** injecting `sveltekit()`.
  *
@@ -400,7 +403,7 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 			``,
 			`// SERVER-ONLY: Configured Cache Manager`,
 			`declare module '$omni/cache' {`,
-			`  import { cache } from 'omni-svelte/cache';`,
+			`  import { cache } from '${pkg}/cache';`,
 			`  export { cache };`,
 			`}`,
 			``,
@@ -448,7 +451,7 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 
 		if (key === 'db') {
 			const dbConfig = omniConfig?.database || {};
-			return `import { configureDatabase, getDatabase } from 'omni-svelte/database';\nconfigureDatabase(${JSON.stringify(dbConfig)});\nconst db = getDatabase();\nexport { db };\nexport default db;`;
+			return `import { configureDatabase, getDatabase } from '${pkg}/database';\nconfigureDatabase(${JSON.stringify(dbConfig)});\nconst db = getDatabase();\nexport { db };\nexport default db;`;
 		}
 
 		if (key === 'omni/cache') {
@@ -456,7 +459,7 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 				default: 'main',
 				stores: { main: { driver: 'memory' } }
 			};
-			return `import { cache } from 'omni-svelte/cache';\ncache.configure(${JSON.stringify(cacheConfig)});\nexport { cache };`;
+			return `import { cache } from '${pkg}/cache';\ncache.configure(${JSON.stringify(cacheConfig)});\nexport { cache };`;
 		}
 
 		if (key === 'schema') {
@@ -551,9 +554,6 @@ const plugin_auth_schema_sync = (omniConfig: OmniConfig): Plugin => ({
 	name: 'vite-plugin-omni-auth-schema-sync',
 	async configResolved(resolvedConfig) {}
 });
-
-//In development use $pkg as import. During build replace with omni-svelte
-const pkg = 'omni-svelte';
 
 function generateServerHooks(
 	omniConfig: OmniConfig,

@@ -68,7 +68,7 @@ function buildDrizzleConfigContent(
 	return [
 		`${MARKER} Run \`pnpm dev\` to refresh.`,
 		`// Source: vite.config.ts → omniSvelte plugin option schema.output.drizzle`,
-		`import { defineConfig } from 'omni-svelte/drizzle/kit';`,
+		`import { defineConfig } from '${'omni-svelte'}/drizzle/kit';`,
 		``,
 		`if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set');`,
 		``,
