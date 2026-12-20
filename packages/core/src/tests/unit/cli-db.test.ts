@@ -3,23 +3,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { pushMock, pullMock, generateMock, checkMock, upMock, runPackageExecMock } = vi.hoisted(
-	() => ({
-		pushMock: vi.fn(),
-		pullMock: vi.fn(),
-		generateMock: vi.fn(),
-		checkMock: vi.fn(),
-		upMock: vi.fn(),
-		runPackageExecMock: vi.fn()
-	})
-);
-
-vi.mock('drizzle-kit/cli', () => ({
-	push: pushMock,
-	pull: pullMock,
-	generate: generateMock,
-	check: checkMock,
-	up: upMock
+const { runPackageExecMock } = vi.hoisted(() => ({
+	runPackageExecMock: vi.fn()
 }));
 
 vi.mock('../../cli/utils/package-manager.js', () => ({
@@ -32,26 +17,26 @@ vi.mock('../../cli/utils/project.js', () => ({
 }));
 
 import {
-	buildDrizzleSdkOptions,
+	buildDrizzleCommandArgs,
 	handleDbCommand,
-	reportDrizzleSdkResult,
+	loadEnvForDb,
 	resolveDrizzleConfigPath
 } from '../../cli/commands/db.js';
 
 const tempRoot = join(tmpdir(), `omni-cli-db-${Date.now()}`);
 
-describe('omni db programmatic Drizzle commands', () => {
+describe('omni db drizzle commands', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		mkdirSync(tempRoot, { recursive: true });
-		pushMock.mockResolvedValue({ status: 'ok', dialect: 'postgresql' });
-		pullMock.mockResolvedValue({ status: 'ok', schemaPath: 'src/db/schema.ts' });
-		generateMock.mockResolvedValue({ status: 'no_changes' });
-		checkMock.mockResolvedValue({ status: 'ok', dialect: 'postgresql' });
-		upMock.mockResolvedValue({ status: 'ok', upgraded: ['0001_init'] });
+		runPackageExecMock.mockResolvedValue({ name: 'npm', cwd: tempRoot });
+		delete process.env.DATABASE_URL;
+		delete process.env.OTHER_ENV;
 	});
 
 	afterEach(() => {
+		delete process.env.DATABASE_URL;
+		delete process.env.OTHER_ENV;
 		rmSync(tempRoot, { recursive: true, force: true });
 	});
 
@@ -66,18 +51,29 @@ describe('omni db programmatic Drizzle commands', () => {
 		expect(resolveDrizzleConfigPath(tempRoot, explicitPath)).toBe(explicitPath);
 	});
 
-	it('builds SDK options with URL overrides only for push/pull', () => {
-		expect(buildDrizzleSdkOptions('push', '/cfg.ts', 'postgres://localhost/db')).toEqual({
-			config: '/cfg.ts',
-			url: 'postgres://localhost/db'
-		});
-		expect(buildDrizzleSdkOptions('generate', '/cfg.ts', 'postgres://localhost/db')).toEqual({
-			config: '/cfg.ts'
-		});
-		expect(buildDrizzleSdkOptions('migrate')).toEqual({});
+	it('builds drizzle-kit args with the resolved config', () => {
+		expect(buildDrizzleCommandArgs('push', '/cfg.ts')).toEqual(['push', '--config', '/cfg.ts']);
+		expect(buildDrizzleCommandArgs('migrate')).toEqual(['migrate']);
 	});
 
-	it('calls the drizzle-kit SDK instead of shelling out', async () => {
+	it('loads .env and .env.local without overriding shell values', () => {
+		writeFileSync(
+			join(tempRoot, '.env'),
+			['DATABASE_URL=postgres://env/db', 'OTHER_ENV=from-env'].join(String.fromCharCode(10))
+		);
+		writeFileSync(
+			join(tempRoot, '.env.local'),
+			['DATABASE_URL=postgres://local/db', 'LOCAL_ONLY=1'].join(String.fromCharCode(10))
+		);
+		process.env.OTHER_ENV = 'from-shell';
+
+		loadEnvForDb(tempRoot);
+
+		expect(process.env.DATABASE_URL).toBe('postgres://env/db');
+		expect(process.env.OTHER_ENV).toBe('from-shell');
+	});
+
+	it('runs drizzle-kit through the package exec with inherited output', async () => {
 		await handleDbCommand({
 			action: 'push',
 			cwd: tempRoot,
@@ -85,31 +81,26 @@ describe('omni db programmatic Drizzle commands', () => {
 			dbUrl: 'postgres://localhost/db'
 		});
 
-		expect(pushMock).toHaveBeenCalledWith({
-			config: join(tempRoot, 'drizzle.config.ts'),
-			url: 'postgres://localhost/db'
-		});
-		expect(runPackageExecMock).not.toHaveBeenCalled();
+		expect(runPackageExecMock).toHaveBeenCalledWith(
+			'drizzle-kit',
+			['push', '--config', 'drizzle.config.ts'],
+			tempRoot,
+			undefined,
+			{ env: expect.objectContaining({ DATABASE_URL: 'postgres://localhost/db' }) }
+		);
 	});
 
-	it('maps migrate to the SDK up command', async () => {
+	it('runs migrate through drizzle-kit cli', async () => {
 		await handleDbCommand({ action: 'migrate', cwd: tempRoot });
-		expect(upMock).toHaveBeenCalled();
-		expect(runPackageExecMock).not.toHaveBeenCalled();
-	});
 
-	it('throws a readable error for SDK error responses', () => {
-		expect(() =>
-			reportDrizzleSdkResult('push', {
-				status: 'error',
-				error: { code: 'AUTH_FAILED', message: 'bad credentials' }
-			})
-		).toThrow(/bad credentials.*AUTH_FAILED/);
-	});
-
-	it('throws when the SDK asks for confirmation hints', () => {
-		expect(() =>
-			reportDrizzleSdkResult('push', { status: 'missing_hints', unresolved: [{}, {}] })
-		).toThrow(/needs 2 confirmation hint/);
+		expect(runPackageExecMock).toHaveBeenCalledWith(
+			'drizzle-kit',
+			['migrate'],
+			tempRoot,
+			undefined,
+			{
+				env: expect.any(Object)
+			}
+		);
 	});
 });
