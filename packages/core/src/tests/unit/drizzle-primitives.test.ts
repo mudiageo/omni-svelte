@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { generateDrizzleSchema } from '../../schema/generators/drizzle.js';
+import { DrizzleGenerator, generateDrizzleSchema } from '../../schema/generators/drizzle.js';
 import { field, defineSchema } from '../../schema/index.js';
 
 describe('Drizzle generator with new primitives (PR 1)', () => {
@@ -53,5 +53,22 @@ describe('Drizzle generator with new primitives (PR 1)', () => {
 		const columns = result.columns;
 
 		expect(columns.metadata).toBeDefined();
+	});
+	it('generates per-schema file output for new primitives', () => {
+		const schema = defineSchema('test_file_primitives', {
+			id: field.uuid().primaryKey().defaultRandom(),
+			data: field.jsonb(),
+			created: field.timestamptz(),
+			updated: field.timestamp({ withTimezone: true })
+		});
+
+		const output = new DrizzleGenerator(schema).generate('/tmp/test-schema.ts');
+
+		expect(output).toContain('uuid,');
+		expect(output).toContain('jsonb,');
+		expect(output).toContain("id: uuid('id').primaryKey().defaultRandom()");
+		expect(output).toContain("data: jsonb('data')");
+		expect(output).toContain("created: timestamp('created', { withTimezone: true })");
+		expect(output).toContain("updated: timestamp('updated', { withTimezone: true })");
 	});
 });

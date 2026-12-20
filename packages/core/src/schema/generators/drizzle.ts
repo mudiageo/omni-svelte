@@ -556,12 +556,19 @@ ${allTypes.join('\n\n')}`;
 				case 'date':
 				case 'timestamp':
 				case 'datetime':
+				case 'timestamptz':
 					types.add('timestamp');
 					break;
 				case 'json':
 				case 'richtext':
 				case 'array':
 					types.add('json');
+					break;
+				case 'jsonb':
+					types.add('jsonb');
+					break;
+				case 'uuid':
+					types.add('uuid');
 					break;
 				case 'money':
 					types.add('decimal');
@@ -707,10 +714,21 @@ ${allTypes.join('\n\n')}`;
 			case 'boolean':
 				columnDef = `boolean('${name}')`;
 				break;
+			case 'timestamptz':
+				columnDef = `timestamp('${name}', { withTimezone: true })`;
+				break;
 			case 'date':
 			case 'timestamp':
 			case 'datetime':
-				columnDef = `timestamp('${name}')`;
+				columnDef = field.withTimezone
+					? `timestamp('${name}', { withTimezone: true })`
+					: `timestamp('${name}')`;
+				break;
+			case 'jsonb':
+				columnDef = `jsonb('${name}')`;
+				break;
+			case 'uuid':
+				columnDef = `uuid('${name}')`;
 				break;
 			case 'json':
 			case 'richtext':
@@ -759,7 +777,9 @@ ${allTypes.join('\n\n')}`;
 		if (field.primary) columnDef += '.primaryKey()';
 		if (field.required && !field.primary) columnDef += '.notNull()';
 		if (field.unique) columnDef += '.unique()';
-		if (field.default !== undefined) {
+		if (field.defaultRandom) {
+			columnDef += '.defaultRandom()';
+		} else if (field.default !== undefined) {
 			const d = field.default;
 			if (d === null) {
 				columnDef += `.default(null)`;

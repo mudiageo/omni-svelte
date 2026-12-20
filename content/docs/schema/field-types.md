@@ -84,15 +84,15 @@ Modifiers:
 
 These map to underlying column types but also configure model validation and hooks:
 
-| Builder                           | Column                              | Extra behaviour                                          |
-| --------------------------------- | ----------------------------------- | -------------------------------------------------------- |
-| `field.email()`                   | `text()`                            | Zod `.email()` validation                                |
-| `field.password()`                | `text()`                            | Auto-bcrypt via `.hash()` modifier                       |
-| `field.url()`                     | `text()`                            | Zod `.url()` validation                                  |
-| `field.slug()`                    | `text()`                            | Zod slug-format validation                               |
-| `field.uuid()`                    | `uuid()`                            | Auto `gen_random_uuid()` default with `.defaultRandom()` |
-| `field.timestamptz()`             | `timestamp({ withTimezone: true })` | Timezone-aware timestamp (Postgres `timestamptz`)        |
-| `field.timestamp({withTimezone})` | `timestamp({ withTimezone: true })` | Timezone-aware timestamp via option                      |
+| Builder                           | Column                              | Extra behaviour                                                          |
+| --------------------------------- | ----------------------------------- | ------------------------------------------------------------------------ |
+| `field.email()`                   | `text()`                            | Zod `.email()` validation                                                |
+| `field.password()`                | `text()`                            | Auto-bcrypt via `.hash()` modifier                                       |
+| `field.url()`                     | `text()`                            | Zod `.url()` validation                                                  |
+| `field.slug()`                    | `text()`                            | Zod slug-format validation                                               |
+| `field.uuid()`                    | `uuid()`                            | Supports DB-generated `gen_random_uuid()` default via `.defaultRandom()` |
+| `field.timestamptz()`             | `timestamp({ withTimezone: true })` | Timezone-aware timestamp (Postgres `timestamptz`)                        |
+| `field.timestamp({withTimezone})` | `timestamp({ withTimezone: true })` | Timezone-aware timestamp via option                                      |
 
 ## Modifiers (chainable)
 
