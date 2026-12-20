@@ -1,5 +1,11 @@
 # omni-svelte
 
+## 0.3.2
+
+### Patch Changes
+
+- fix: preserve TypeScript user hook files when loading virtual hook modules ([#109](https://github.com/mudiageo/omni-svelte/pull/109))
+
 ## 0.3.1
 
 ### Patch Changes
