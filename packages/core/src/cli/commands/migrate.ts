@@ -124,7 +124,7 @@ async function runSvelteKitMigration(cwd: string, options: MigrateCommandOptions
 	if (!hasViteConfig(cwd)) {
 		log.warn(
 			`No vite.config.ts found. Add the following manually:\n` +
-				pc.dim(`  import { omniSvelte } from 'omni-svelte/vite';\n`) +
+				pc.dim(`  import { omniSvelte } from '${'omni-svelte'}/vite';\n`) +
 				pc.dim(`  // in your plugins array: omniSvelte()`)
 		);
 		note(`${packageManager} run dev`, 'Next steps');

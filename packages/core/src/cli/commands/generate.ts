@@ -139,7 +139,7 @@ async function generateSchema(
 
 	assertWithinDir(targetFile, targetDir);
 
-	const content = `import { defineSchema, field } from 'omni-svelte/schema';
+	const content = `import { defineSchema, field } from '${'omni-svelte'}/schema';
 
 export default defineSchema('${tableName}', {
 \tid: field.uuid().primaryKey().defaultRandom(),
@@ -187,7 +187,7 @@ async function generateMigration(
 
 	assertWithinDir(targetFile, targetDir);
 
-	const content = `import { Migration } from 'omni-svelte/database';
+	const content = `import { Migration } from '${'omni-svelte'}/database';
 
 export default class extends Migration {
 \tasync up() {
@@ -306,7 +306,7 @@ async function generateRemote(name: string, cwd: string, options: GenerateComman
 \t}`;
 	}
 
-	const content = `import { resource } from 'omni-svelte/remote';
+	const content = `import { resource } from '${'omni-svelte'}/remote';
 import { ${ModelName} } from '$models/${modelFileName}';
 
 export const {

@@ -186,14 +186,14 @@ export default config;
 
 		if (config.sendResetPasswordEmail) {
 			configLines.push(`  sendResetPasswordEmail: async (user, url, request) => {
-    const { sendResetPasswordEmail } = await import('omni-svelte/mail');
+    const { sendResetPasswordEmail } = await import('${'omni-svelte'}/mail');
     return sendResetPasswordEmail(user, url, request);
   },`);
 		}
 
 		if (config.sendVerificationEmail) {
 			configLines.push(`  sendVerificationEmail: async (user, url, request) => {
-    const { sendVerificationEmail } = await import('omni-svelte/mail');
+    const { sendVerificationEmail } = await import('${'omni-svelte'}/mail');
     return sendVerificationEmail(user, url, request);
   },`);
 		}
@@ -364,7 +364,7 @@ export default config;
 				if (typeof config === 'object' && (config as any).sendMagicLink) {
 					return `magicLink({
     sendMagicLink: async ({ email, token, url }, request) => {
-      const { sendMagicLink } = await import('omni-svelte/mail');
+      const { sendMagicLink } = await import('${'omni-svelte'}/mail');
       return sendMagicLink({ email, token, url }, request);
     },
   })`;
@@ -377,7 +377,7 @@ export default config;
 				if (typeof config === 'object' && (config as any).sendVerificationOTP) {
 					return `emailOTP({
     sendVerificationOTP: async ({ email, otp, type }, request) => {
-      const { sendVerificationOTP } = await import('omni-svelte/mail');
+      const { sendVerificationOTP } = await import('${'omni-svelte'}/mail');
       return sendVerificationOTP({ email, otp, type }, request);
     },
   })`;
@@ -399,7 +399,7 @@ export default config;
 				return `twoFactor({
     otpOptions: {
       async sendOTP(user, otp) {
-        const { sendVerificationOTP } = await import('omni-svelte/mail');
+        const { sendVerificationOTP } = await import('${'omni-svelte'}/mail');
         return sendVerificationOTP({ email: user.email, otp, type: '2fa' }, null);
       }
     },

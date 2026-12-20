@@ -82,10 +82,10 @@ export function addOmniToViteConfig(projectPath: string): boolean {
 		if (updated.includes('@sveltejs/kit/vite')) {
 			updated = updated.replace(
 				/import\s+\{\s*sveltekit\s*\}\s+from\s+['"]@sveltejs\/kit\/vite['"];?/,
-				`import { omniSvelte } from 'omni-svelte/vite';`
+				`import { omniSvelte } from '${'omni-svelte'}/vite';`
 			);
 		} else {
-			updated = `import { omniSvelte } from 'omni-svelte/vite';\n${updated}`;
+			updated = `import { omniSvelte } from '${'omni-svelte'}/vite';\n${updated}`;
 		}
 	}
 
