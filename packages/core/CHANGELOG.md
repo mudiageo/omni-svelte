@@ -1,5 +1,13 @@
 # omni-svelte
 
+## 0.4.0-next.1
+
+### Patch Changes
+
+- fix: load project env files for `omni db` and preserve drizzle-kit CLI output ([#112](https://github.com/mudiageo/omni-svelte/pull/112))
+
+- fix: preserve `omni-svelte/*` imports in generated code and virtual modules after build ([#113](https://github.com/mudiageo/omni-svelte/pull/113))
+
 ## 0.4.0-next.0
 
 ### Minor Changes

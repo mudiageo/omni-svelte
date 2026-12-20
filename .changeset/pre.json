@@ -1,5 +1,11 @@
 {
 	"mode": "pre",
 	"tag": "next",
-	"changesets": ["drizzle-cli-sdk", "fix-ts-user-hooks-virtual-id", "pkg-pr-new-previews"]
+	"changesets": [
+		"drizzle-cli-sdk",
+		"fix-db-env-and-output",
+		"fix-package-import-interpolation",
+		"fix-ts-user-hooks-virtual-id",
+		"pkg-pr-new-previews"
+	]
 }
