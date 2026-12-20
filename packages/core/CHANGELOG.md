@@ -1,5 +1,17 @@
 # omni-svelte
 
+## 0.4.0-next.0
+
+### Minor Changes
+
+- feat: run `omni db push|pull|generate|check|migrate` through the Drizzle Kit programmatic API instead of shelling out to a project-local `drizzle-kit` binary ([#101](https://github.com/mudiageo/omni-svelte/pull/101))
+
+- feat: add pkg.pr.new preview package publishing for pull requests and `next`/`main` pushes so users can install and test unreleased changes ([#102](https://github.com/mudiageo/omni-svelte/pull/102))
+
+### Patch Changes
+
+- fix: preserve TypeScript user hook files when loading virtual hook modules ([#108](https://github.com/mudiageo/omni-svelte/pull/108))
+
 ## 0.3.1
 
 ### Patch Changes

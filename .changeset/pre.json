@@ -1,5 +1,5 @@
 {
 	"mode": "pre",
 	"tag": "next",
-	"changesets": []
+	"changesets": ["drizzle-cli-sdk", "fix-ts-user-hooks-virtual-id", "pkg-pr-new-previews"]
 }
