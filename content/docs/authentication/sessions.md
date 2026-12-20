@@ -14,16 +14,16 @@ OmniSvelte uses Better-Auth's cookie-based session management, wired into Svelte
 Session cookies are named `<prefix>.session_token`. Use `advanced.cookiePrefix` to namespace them — useful when multiple apps share a domain, or to give staff/admin sessions a distinct prefix:
 
 ```js
-omni: {
+omniSvelte({
 	auth: {
 		advanced: {
-			cookiePrefix: 'mc-admin'; // cookie becomes mc-admin.session_token
+			cookiePrefix: 'mc-admin' // cookie becomes mc-admin.session_token
 		}
 	}
-}
+});
 ```
 
-The prefix must be ASCII (letters, digits, hyphens). The default is `better-auth`.
+Choose a stable prefix for the app. The default is `better-auth`.
 
 ## How sessions work
 

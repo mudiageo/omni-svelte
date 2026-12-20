@@ -52,17 +52,17 @@ Set `emailAndPassword.disableSignUp: true` to reject public registration. Better
 
 ```js
 omniSvelte({
-  auth: {
-    enabled: true,
-    emailAndPassword: {
-      enabled: true,
-      disableSignUp: true // no public sign-ups
-    }
-  }
-})
+	auth: {
+		enabled: true,
+		emailAndPassword: {
+			enabled: true,
+			disableSignUp: true // no public sign-ups
+		}
+	}
+});
 ```
 
-Create users through an invite flow (e.g. an admin-only server action using `auth.api.createUser`) or an approval workflow instead of the public sign-up endpoint.
+Create users through an invite flow (e.g. an admin-only server action using `auth.api.createUser` from Better Auth's `admin` plugin) or an approval workflow instead of the public sign-up endpoint.
 
 ## Sign in
 
