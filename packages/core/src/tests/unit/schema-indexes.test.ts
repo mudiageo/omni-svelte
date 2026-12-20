@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 import fs from 'fs';
 import path from 'path';
-import { DrizzleGenerator } from '../../schema/generators/drizzle.js';
+import { DrizzleGenerator, generateDrizzleSchema } from '../../schema/generators/drizzle.js';
 import { SchemaParser } from '../../schema/parser.js';
 import { defineSchema, field } from '../../schema/index.js';
 import { and, eq, isNull } from '../../schema/where.js';
@@ -103,6 +103,28 @@ describe('Partial / filtered indexes (PR 2)', () => {
 		expect(output).not.toContain(', sql');
 		expect(output).not.toContain('.where(');
 	});
+
+	it('builds runtime indexes with custom name, unique, method and where', () => {
+		const schema = makeSchema([
+			{
+				name: 'active_membership_lookup',
+				fields: ['orgId', 'userId'],
+				unique: true,
+				type: 'btree',
+				where: { deletedAt: null, status: 'active' }
+			}
+		]);
+
+		const { indexes } = generateDrizzleSchema(schema);
+
+		expect(indexes).toHaveLength(1);
+		expect((indexes[0] as any).config).toMatchObject({
+			name: 'active_membership_lookup',
+			unique: true,
+			method: 'btree'
+		});
+		expect((indexes[0] as any).config.where).toBeDefined();
+	});
 });
 
 describe('SchemaParser index parsing (PR 2)', () => {
@@ -171,4 +193,38 @@ export const membershipsSchema = defineSchema('memberships', {
 		expect(output).toContain('.where(sql`deleted_at IS NULL`)');
 		expect(output).toContain(".where(and(isNull(t.deletedAt), eq(t.status, 'active')))");
 	});
+
+	const malformedWhereExpressions: Array<[string, string]> = [
+		['isNull()', 'isNull() expects exactly 1 field argument'],
+		["isNull('deletedAt', 'extra')", 'isNull() expects exactly 1 field argument'],
+		["eq('status')", 'eq() expects exactly 2 arguments'],
+		["eq(123, 'active')", 'eq() expects a non-empty field name'],
+		["eq('status', { invalid: true })", 'eq() value must be a scalar or null'],
+		['and()', 'and() expects at least one predicate']
+	];
+
+	for (const [whereExpression, message] of malformedWhereExpressions) {
+		it(`rejects malformed where helper ${whereExpression}`, async () => {
+			const file = path.join(TEST_DIR, 'invalid-where.schema.ts');
+			fs.writeFileSync(
+				file,
+				`
+import { defineSchema, field } from 'omni-svelte';
+
+export const membershipsSchema = defineSchema('memberships', {
+  orgId: field.string()
+}, {
+  timestamps: false,
+  indexes: [{ fields: ['orgId'], where: ${whereExpression} }]
+});
+`
+			);
+
+			const parser = new SchemaParser({
+				parsing: { strategy: 'ast' },
+				dev: { logLevel: 'silent' }
+			} as any);
+			await expect(parser.parseSchemas(file)).rejects.toThrow(message);
+		});
+	}
 });

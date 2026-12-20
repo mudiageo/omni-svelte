@@ -1,7 +1,8 @@
 import * as pg from 'drizzle-orm/pg-core';
+import { and, eq, gt, gte, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { relative, resolve, dirname } from 'node:path';
 import type { Schema, FieldDefinition, GeneratedOutput } from '../types.js';
-import type { IndexWhere, IndexWhereExpr, IndexWhereShorthand } from '../where.js';
+import type { IndexWhere, IndexWhereExpr, IndexWhereShorthand, IndexWhereValue } from '../where.js';
 import { isIndexWhereExpr } from '../where.js';
 import { PathResolver } from '../utils/path-resolver.js';
 import {
@@ -193,30 +194,79 @@ function generateColumn(
 	return column;
 }
 
+function indexColumn(table: any, field: string) {
+	const column = table[field];
+	if (!column) {
+		throw new Error(`Index references unknown field '${field}'`);
+	}
+	return column;
+}
+
+function compileRuntimeIndexWhereExpr(expr: IndexWhereExpr, table: any): SQL {
+	switch (expr.$op) {
+		case 'isNull':
+			return isNull(indexColumn(table, expr.field));
+		case 'isNotNull':
+			return isNotNull(indexColumn(table, expr.field));
+		case 'eq':
+			return eq(indexColumn(table, expr.field), expr.value as IndexWhereValue);
+		case 'ne':
+			return ne(indexColumn(table, expr.field), expr.value as IndexWhereValue);
+		case 'gt':
+			return gt(indexColumn(table, expr.field), expr.value as IndexWhereValue);
+		case 'gte':
+			return gte(indexColumn(table, expr.field), expr.value as IndexWhereValue);
+		case 'lt':
+			return lt(indexColumn(table, expr.field), expr.value as IndexWhereValue);
+		case 'lte':
+			return lte(indexColumn(table, expr.field), expr.value as IndexWhereValue);
+		case 'and':
+			return and(...expr.args.map((arg) => compileRuntimeIndexWhereExpr(arg, table)));
+		case 'or':
+			return or(...expr.args.map((arg) => compileRuntimeIndexWhereExpr(arg, table)));
+		default:
+			throw new Error(`Unknown index where operator: ${(expr as any).$op}`);
+	}
+}
+
+function compileRuntimeIndexWhere(where: IndexWhere, table: any): SQL {
+	if (typeof where === 'string') {
+		// Escape hatch: raw SQL is emitted verbatim.
+		return sql.raw(where);
+	}
+	if (isIndexWhereExpr(where)) {
+		return compileRuntimeIndexWhereExpr(where, table);
+	}
+
+	const entries = Object.entries(where as IndexWhereShorthand);
+	if (entries.length === 0) {
+		throw new Error('Index where object must have at least one field');
+	}
+	const parts = entries.map(([field, value]) =>
+		value === null
+			? isNull(indexColumn(table, field))
+			: eq(indexColumn(table, field), value as IndexWhereValue)
+	);
+	return parts.length === 1 ? parts[0] : and(...parts);
+}
+
+function buildRuntimeIndex(schema: Schema, index: any, table: any) {
+	const fields: string[] =
+		typeof index === 'string' ? [index] : Array.isArray(index) ? index : index.fields;
+	const columns = fields.map((field) => indexColumn(table, field));
+	const advanced = typeof index === 'object' && !Array.isArray(index) ? index : undefined;
+	const name = advanced?.name || `${schema.name}_${fields.join('_')}_idx`;
+	const builder = advanced?.unique ? pg.uniqueIndex(name) : pg.index(name);
+	const where = advanced?.where ? compileRuntimeIndexWhere(advanced.where, table) : undefined;
+	const indexBuilder = advanced?.type
+		? builder.using(advanced.type as any, ...columns)
+		: builder.on(...columns);
+
+	return where ? indexBuilder.where(where).build(table) : indexBuilder.build(table);
+}
+
 function generateIndexes(schema: Schema, table: any) {
-	const indexes: any[] = [];
-
-	schema.config.indexes?.forEach((index) => {
-		if (typeof index === 'string') {
-			// Single column index
-			indexes.push({ on: [table[index]] });
-		} else if (Array.isArray(index)) {
-			// Composite index
-			indexes.push({ on: index.map((col) => table[col]) });
-		} else {
-			// Advanced index
-			const columns = index.fields.map((field) => table[field]);
-			indexes.push({
-				name: index.name,
-				on: columns,
-				type: index.type,
-				unique: index.unique,
-				where: index.where
-			});
-		}
-	});
-
-	return indexes;
+	return (schema.config.indexes ?? []).map((index) => buildRuntimeIndex(schema, index, table));
 }
 
 //We could potentially generate the file
