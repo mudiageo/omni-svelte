@@ -69,4 +69,23 @@ describe('init command', () => {
 		const writtenJson = JSON.parse(writeCall![1] as string);
 		expect(writtenJson.dependencies['omni-svelte']).toBe('^1.2.3');
 	});
+
+	it('should allow esbuild alongside @prisma/client and better-sqlite3 for vp/pnpm', async () => {
+		vi.spyOn(runStep, 'runStep').mockImplementation(async (_label, cb) => {
+			await cb();
+			return true;
+		});
+		vi.spyOn(pm, 'runPackageExec').mockResolvedValue({ name: 'vp', cwd: '.' });
+		vi.spyOn(pm, 'installDependencies').mockResolvedValue({ name: 'vp', cwd: '.' });
+		vi.spyOn(pm, 'runPackageInstall').mockResolvedValue({ name: 'vp', cwd: '.' });
+
+		await handleInitCommand({ skipInstall: false, name: 'my-app', packageManager: 'vp' });
+
+		expect(pm.addAllowBuildsIfPnpm).toHaveBeenCalledWith(
+			expect.objectContaining({
+				packageManager: 'vp',
+				packages: ['@prisma/client', 'better-sqlite3', 'esbuild']
+			})
+		);
+	});
 });
