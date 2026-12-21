@@ -212,6 +212,27 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 	const realExit = process.exit.bind(process);
 	let exitCode: number | undefined;
 	const exitSentinel = new Error('__OMNI_DRIZZLE_KIT_EXIT__');
+	const captured: string[] = [];
+	const capture = (chunk: unknown) => {
+		const text =
+			typeof chunk === 'string'
+				? chunk
+				: chunk instanceof Uint8Array
+					? Buffer.from(chunk).toString('utf8')
+					: String(chunk ?? '');
+		if (text) captured.push(text);
+		if (captured.length > 40) captured.splice(0, captured.length - 40);
+	};
+	const origStdoutWrite = process.stdout.write.bind(process.stdout);
+	const origStderrWrite = process.stderr.write.bind(process.stderr);
+	(process.stdout.write as unknown) = ((chunk: unknown, ...args: unknown[]) => {
+		capture(chunk);
+		return (origStdoutWrite as any)(chunk, ...args);
+	}) as typeof process.stdout.write;
+	(process.stderr.write as unknown) = ((chunk: unknown, ...args: unknown[]) => {
+		capture(chunk);
+		return (origStderrWrite as any)(chunk, ...args);
+	}) as typeof process.stderr.write;
 	(process as NodeJS.Process & { exit: (code?: number) => never }).exit = ((code?: number) => {
 		exitCode = typeof code === 'number' ? code : 0;
 		dbg(`intercepted process.exit(${String(exitCode)})`);
@@ -251,6 +272,8 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 				reportDrizzleSdkResult(action, result);
 				return;
 			}
+			const tail = captured.join('').trim().split(/\r?\n/).slice(-12).join('\n');
+			if (tail) log.error(`[omni:db] drizzle-kit output before exit:\n${tail}`);
 			throw new Error(`drizzle-kit ${action} exited with code ${exitCode}.`);
 		}
 		reportDrizzleSdkResult(action, result);
@@ -271,6 +294,8 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 		throw error;
 	} finally {
 		process.exit = realExit;
+		(process.stdout.write as unknown) = origStdoutWrite as unknown as typeof process.stdout.write;
+		(process.stderr.write as unknown) = origStderrWrite as unknown as typeof process.stderr.write;
 		if (dbUrl) {
 			if (previousUrl === undefined) delete process.env.DATABASE_URL;
 			else process.env.DATABASE_URL = previousUrl;
