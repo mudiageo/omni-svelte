@@ -2,4 +2,4 @@
 'omni-svelte': patch
 ---
 
-fix: restore Drizzle Kit SDK for `omni db`, load project env files, and report clear command results/errors
+fix: load project env files for `omni db` and preserve drizzle-kit CLI output
