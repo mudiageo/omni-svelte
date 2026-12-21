@@ -1,5 +1,11 @@
 # omni-svelte
 
+## 0.4.0-next.3
+
+### Patch Changes
+
+- fix: handle drizzle-kit SDK process exits and report error details so `omni db` reliably reports completion or failure ([#116](https://github.com/mudiageo/omni-svelte/pull/116))
+
 ## 0.4.0-next.2
 
 ### Patch Changes
