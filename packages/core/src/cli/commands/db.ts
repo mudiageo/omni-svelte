@@ -38,6 +38,9 @@ interface DrizzleSdkResult {
 		code?: string;
 		message?: string;
 		sql?: string;
+		command?: string;
+		stage?: string;
+		[key: string]: unknown;
 	};
 }
 
@@ -94,13 +97,31 @@ function describeSdkError(action: SdkAction, result: DrizzleSdkResult): string {
 	const error = result.error;
 	if (!error) return `drizzle-kit ${action} failed`;
 
-	return [
+	const parts = [
 		error.message || `drizzle-kit ${action} failed`,
 		error.code && `(${error.code})`,
+		error.stage && `stage: ${error.stage}`,
 		error.sql && `SQL: ${error.sql}`
-	]
-		.filter(Boolean)
-		.join(' ');
+	].filter(Boolean) as string[];
+
+	// drizzle-kit SDK errors sometimes carry details under custom keys (e.g. `errors` for schema issues).
+	// Include serializable scalar/array details so users see the real failure instead of only a code.
+	for (const [key, value] of Object.entries(error)) {
+		if (['message', 'code', 'stage', 'sql'].includes(key)) continue;
+		if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+			parts.push(`${key}: ${value}`);
+			continue;
+		}
+		if (value === null || typeof value !== 'object') continue;
+		try {
+			const json = JSON.stringify(value);
+			if (json && json.length <= 1000) parts.push(`${key}: ${json}`);
+		} catch {
+			// Ignore non-serializable error metadata.
+		}
+	}
+
+	return parts.join(' ');
 }
 
 export function reportDrizzleSdkResult(action: SdkAction, result: DrizzleSdkResult): void {

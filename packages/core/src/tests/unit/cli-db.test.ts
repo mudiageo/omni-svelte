@@ -185,6 +185,18 @@ describe('omni db drizzle commands', () => {
 		expect(() =>
 			reportDrizzleSdkResult('push', { status: 'missing_hints', unresolved: [{}, {}] })
 		).toThrow(/2 confirmation hint/);
+
+		expect(() =>
+			reportDrizzleSdkResult('push', {
+				status: 'error',
+				error: {
+					code: 'command_output_error',
+					command: 'push',
+					stage: 'ddl',
+					dialect: 'postgresql'
+				}
+			})
+		).toThrow(/command_output_error.*stage: ddl.*dialect: postgresql/);
 	});
 
 	it('runs migrate through the SDK up command', async () => {
