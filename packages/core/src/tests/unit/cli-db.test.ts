@@ -3,7 +3,18 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { runPackageExecMock, runPackageScriptMock, sdkPushMock, sdkPullMock, sdkGenerateMock, sdkCheckMock, sdkUpMock, logInfoMock, logSuccessMock, logStepMock } = vi.hoisted(() => ({
+const {
+	runPackageExecMock,
+	runPackageScriptMock,
+	sdkPushMock,
+	sdkPullMock,
+	sdkGenerateMock,
+	sdkCheckMock,
+	sdkUpMock,
+	logInfoMock,
+	logSuccessMock,
+	logStepMock
+} = vi.hoisted(() => ({
 	runPackageExecMock: vi.fn(),
 	runPackageScriptMock: vi.fn(),
 	sdkPushMock: vi.fn(),
@@ -174,6 +185,18 @@ describe('omni db drizzle commands', () => {
 		expect(() =>
 			reportDrizzleSdkResult('push', { status: 'missing_hints', unresolved: [{}, {}] })
 		).toThrow(/2 confirmation hint/);
+
+		expect(() =>
+			reportDrizzleSdkResult('push', {
+				status: 'error',
+				error: {
+					code: 'command_output_error',
+					command: 'push',
+					stage: 'ddl',
+					dialect: 'postgresql'
+				}
+			})
+		).toThrow(/command_output_error.*stage: ddl.*dialect: postgresql/);
 	});
 
 	it('runs migrate through the SDK up command', async () => {
@@ -181,6 +204,76 @@ describe('omni db drizzle commands', () => {
 
 		expect(sdkUpMock).toHaveBeenCalledWith({ config: join(tempRoot, 'drizzle.config.ts') });
 		expect(logSuccessMock).toHaveBeenCalledWith('Applied 1 migration(s).');
+	});
+
+	it('reports completion when drizzle-kit SDK exits the process with code 0', async () => {
+		sdkGenerateMock.mockImplementationOnce(async () => {
+			(process as NodeJS.Process & { exit: (code?: number) => never }).exit(0);
+		});
+
+		await expect(
+			handleDbCommand({ action: 'generate', cwd: tempRoot, config: 'drizzle.config.ts' })
+		).resolves.toBeUndefined();
+
+		expect(logSuccessMock).toHaveBeenCalledWith('drizzle-kit generate completed.');
+	});
+
+	it('surfaces non-zero drizzle-kit SDK process exits as errors', async () => {
+		sdkPushMock.mockImplementationOnce(async () => {
+			(process as NodeJS.Process & { exit: (code?: number) => never }).exit(1);
+		});
+
+		await expect(handleDbCommand({ action: 'push', cwd: tempRoot })).rejects.toThrow(
+			/drizzle-kit push exited with code 1/
+		);
+	});
+
+	it('ignores synthetic exit envelope when drizzle-kit catches the intercepted exit', async () => {
+		sdkGenerateMock.mockImplementationOnce(async () => {
+			try {
+				(process as NodeJS.Process & { exit: (code?: number) => never }).exit(0);
+			} catch (error) {
+				return {
+					status: 'error',
+					error: {
+						code: 'internal_error',
+						message: error instanceof Error ? error.message : String(error)
+					}
+				};
+			}
+		});
+
+		await expect(
+			handleDbCommand({ action: 'generate', cwd: tempRoot, config: 'drizzle.config.ts' })
+		).resolves.toBeUndefined();
+
+		expect(logSuccessMock).toHaveBeenCalledWith('drizzle-kit generate completed.');
+	});
+
+	it('recovers real JSON error envelope written before intercepted non-zero exit', async () => {
+		sdkPushMock.mockImplementationOnce(async () => {
+			process.stdout.write(
+				JSON.stringify({
+					status: 'error',
+					error: { code: 'config_error', message: 'Cannot connect to database' }
+				}) + '\n'
+			);
+			try {
+				(process as NodeJS.Process & { exit: (code?: number) => never }).exit(1);
+			} catch (error) {
+				return {
+					status: 'error',
+					error: {
+						code: 'internal_error',
+						message: error instanceof Error ? error.message : String(error)
+					}
+				};
+			}
+		});
+
+		await expect(
+			handleDbCommand({ action: 'push', cwd: tempRoot, config: 'drizzle.config.ts' })
+		).rejects.toThrow(/Cannot connect to database/);
 	});
 
 	it('keeps studio on the CLI (long-running, not in SDK)', async () => {

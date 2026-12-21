@@ -38,6 +38,9 @@ interface DrizzleSdkResult {
 		code?: string;
 		message?: string;
 		sql?: string;
+		command?: string;
+		stage?: string;
+		[key: string]: unknown;
 	};
 }
 
@@ -94,13 +97,31 @@ function describeSdkError(action: SdkAction, result: DrizzleSdkResult): string {
 	const error = result.error;
 	if (!error) return `drizzle-kit ${action} failed`;
 
-	return [
+	const parts = [
 		error.message || `drizzle-kit ${action} failed`,
 		error.code && `(${error.code})`,
+		error.stage && `stage: ${error.stage}`,
 		error.sql && `SQL: ${error.sql}`
-	]
-		.filter(Boolean)
-		.join(' ');
+	].filter(Boolean) as string[];
+
+	// drizzle-kit SDK errors sometimes carry details under custom keys (e.g. `errors` for schema issues).
+	// Include serializable scalar/array details so users see the real failure instead of only a code.
+	for (const [key, value] of Object.entries(error)) {
+		if (['message', 'code', 'stage', 'sql'].includes(key)) continue;
+		if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+			parts.push(`${key}: ${value}`);
+			continue;
+		}
+		if (value === null || typeof value !== 'object') continue;
+		try {
+			const json = JSON.stringify(value);
+			if (json && json.length <= 1000) parts.push(`${key}: ${json}`);
+		} catch {
+			// Ignore non-serializable error metadata.
+		}
+	}
+
+	return parts.join(' ');
 }
 
 export function reportDrizzleSdkResult(action: SdkAction, result: DrizzleSdkResult): void {
@@ -182,9 +203,17 @@ async function runDbSeed(cwd: string, script = 'db:seed') {
 }
 
 async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string, dbUrl?: string) {
+	const debugDb = process.env.OMNI_DEBUG_DB === '1' || process.env.OMNI_DEBUG_DB === 'true';
+	const dbg = (message: string) => {
+		if (debugDb) log.info(`[omni:db] ${message}`);
+	};
+
 	const configPath = resolveDrizzleConfigPath(cwd, config);
 	loadEnvForDb(cwd);
 	const sdkOptions = buildDrizzleSdkOptions(action, configPath, dbUrl);
+	dbg(`cwd=${cwd}`);
+	dbg(`config=${configPath ?? '(none)'}`);
+	dbg(`DATABASE_URL=${process.env.DATABASE_URL ? '(set)' : '(unset)'}`);
 
 	log.step(`Running ${pc.bold(`drizzle-kit ${action}`)}...`);
 
@@ -196,18 +225,207 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 	if (typeof command !== 'function') {
 		throw new Error(`drizzle-kit SDK does not expose the ${action} command.`);
 	}
+	dbg(`loaded drizzle-kit/cli command=${SDK_COMMANDS[action]}`);
 
 	const previousUrl = process.env.DATABASE_URL;
 	if (dbUrl) process.env.DATABASE_URL = dbUrl;
 
+	const realExit = process.exit.bind(process);
+	let exitCode: number | undefined;
+	let exitStack = '';
+	const exitSentinel = new Error('__OMNI_DRIZZLE_KIT_EXIT__');
+	const captured: string[] = [];
+	const capture = (chunk: unknown) => {
+		const text =
+			typeof chunk === 'string'
+				? chunk
+				: chunk instanceof Uint8Array
+					? Buffer.from(chunk).toString('utf8')
+					: String(chunk ?? '');
+		if (text) captured.push(text);
+		if (captured.length > 120) captured.splice(0, captured.length - 120);
+	};
+	const origStdoutWrite = process.stdout.write.bind(process.stdout);
+	const origStderrWrite = process.stderr.write.bind(process.stderr);
+	(process.stdout.write as unknown) = ((chunk: unknown, ...args: unknown[]) => {
+		capture(chunk);
+		return (origStdoutWrite as any)(chunk, ...args);
+	}) as typeof process.stdout.write;
+	(process.stderr.write as unknown) = ((chunk: unknown, ...args: unknown[]) => {
+		capture(chunk);
+		return (origStderrWrite as any)(chunk, ...args);
+	}) as typeof process.stderr.write;
+	(process as NodeJS.Process & { exit: (code?: number) => never }).exit = ((code?: number) => {
+		exitCode = typeof code === 'number' ? code : 0;
+		exitStack = new Error('process.exit stack').stack?.split('\n').slice(1, 8).join('\n') ?? '';
+		dbg(`intercepted process.exit(${String(exitCode)})`);
+		if (debugDb && exitStack) dbg(`exit stack:\n${exitStack}`);
+		throw exitSentinel;
+	}) as typeof process.exit;
+
+	const isSyntheticExitError = (error: unknown) =>
+		error === exitSentinel ||
+		(error instanceof Error && error.message === '__OMNI_DRIZZLE_KIT_EXIT__') ||
+		(typeof (error as { message?: unknown } | undefined)?.message === 'string' &&
+			(error as { message: string }).message.includes('__OMNI_DRIZZLE_KIT_EXIT__'));
+	const isSyntheticExitEnvelope = (result: unknown) => {
+		const msg = (result as { error?: { message?: unknown } } | undefined)?.error?.message;
+		return typeof msg === 'string' && msg.includes('__OMNI_DRIZZLE_KIT_EXIT__');
+	};
+	const extractEnvelopeFromCaptured = (): DrizzleSdkResult | undefined => {
+		const text = captured.join('');
+		// drizzle-kit handlers often write the JSON envelope to stdout before calling process.exit().
+		// Because we intercept exit (and drizzle-kit may then wrap our sentinel), recover that envelope.
+		const lines = text
+			.split(/\r?\n/)
+			.map((l) => l.trim())
+			.filter(Boolean);
+		for (let i = lines.length - 1; i >= 0; i--) {
+			const line = lines[i];
+			if (!line.startsWith('{') || !line.includes('"status"')) continue;
+			try {
+				const parsed = JSON.parse(line) as DrizzleSdkResult;
+				if (
+					parsed &&
+					typeof parsed === 'object' &&
+					'status' in (parsed as Record<string, unknown>)
+				) {
+					if (!isSyntheticExitEnvelope(parsed)) return parsed;
+				}
+			} catch {
+				// ignore
+			}
+		}
+		// Fallback: attempt to parse any JSON object blobs.
+		const candidates = text.match(/\{[^\n\r]*\}/g) ?? [];
+		for (let i = candidates.length - 1; i >= 0; i--) {
+			const candidate = candidates[i];
+			if (!candidate.includes('"status"')) continue;
+			try {
+				const parsed = JSON.parse(candidate) as DrizzleSdkResult;
+				if (
+					parsed &&
+					typeof parsed === 'object' &&
+					'status' in (parsed as Record<string, unknown>)
+				) {
+					if (!isSyntheticExitEnvelope(parsed)) return parsed;
+				}
+			} catch {
+				// ignore
+			}
+		}
+		return undefined;
+	};
+	const drizzleOutputTail = () => {
+		const joined = captured.join('');
+		const cleaned = joined.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '\n');
+		const lines = cleaned
+			.split('\n')
+			.map((l) => l.trimEnd())
+			.filter((l) => l.trim().length > 0 && !l.includes('[omni:db]'));
+		const tail = lines.slice(-30).join('\n');
+		if (tail) return tail;
+		// Fallback: show raw tail so we don't lose non-line/ANSI-only output.
+		const raw = joined.replace(/\s+/g, ' ').trim();
+		return raw ? raw.slice(-800) : '';
+	};
+
 	try {
+		dbg('calling drizzle-kit SDK...');
 		const result = await command(sdkOptions);
+		dbg(
+			`sdk returned (exitCode=${String(exitCode)}, status=${String((result as { status?: unknown } | undefined)?.status)})`
+		);
+		if (debugDb) {
+			try {
+				dbg(`sdk result=${JSON.stringify(result)}`);
+			} catch {
+				dbg('sdk result=[unserializable]');
+			}
+		}
+		if (exitCode !== undefined) {
+			const recovered = extractEnvelopeFromCaptured();
+			if (debugDb) {
+				dbg(`captured chunks=${String(captured.length)} chars=${String(captured.join('').length)}`);
+				const rawPreview = captured.join('').slice(0, 1200);
+				if (rawPreview) dbg(`captured preview=${JSON.stringify(rawPreview)}`);
+			}
+			if (exitCode === 0) {
+				if (result && typeof result === 'object' && !isSyntheticExitEnvelope(result)) {
+					dbg('exit intercepted but real envelope returned; reporting envelope');
+					reportDrizzleSdkResult(action, result);
+					return;
+				}
+				if (recovered && !isSyntheticExitEnvelope(recovered)) {
+					dbg('exit intercepted; recovered real envelope from captured output');
+					reportDrizzleSdkResult(action, recovered);
+					return;
+				}
+				dbg('exit intercepted with synthetic/no envelope; reporting generic completion');
+				log.success(`drizzle-kit ${action} completed.`);
+				return;
+			}
+			if (result && typeof result === 'object' && !isSyntheticExitEnvelope(result)) {
+				// drizzle-kit may have converted our intercepted exit into an envelope; prefer real envelope details.
+				dbg('non-zero exit intercepted but real envelope returned; reporting envelope');
+				reportDrizzleSdkResult(action, result);
+				return;
+			}
+			if (recovered && !isSyntheticExitEnvelope(recovered)) {
+				dbg('non-zero exit intercepted; recovered real envelope from captured output');
+				reportDrizzleSdkResult(action, recovered);
+				return;
+			}
+			const tail = drizzleOutputTail();
+			const rawLen = captured.join('').length;
+			if (tail) {
+				log.error(`[omni:db] drizzle-kit output before exit:\n${tail}`);
+				const compact = tail.replace(/\s+/g, ' ').slice(0, 500);
+				throw new Error(`drizzle-kit ${action} exited with code ${exitCode}: ${compact}`);
+			}
+			if (debugDb && exitStack) dbg(`process.exit call stack:\n${exitStack}`);
+			if (rawLen > 0) {
+				const rawPreview = captured.join('').replace(/\s+/g, ' ').trim().slice(0, 500);
+				throw new Error(
+					`drizzle-kit ${action} exited with code ${exitCode} (captured ${rawLen} chars, no parseable message). Output: ${rawPreview}`
+				);
+			}
+			throw new Error(
+				`drizzle-kit ${action} exited with code ${exitCode}. No output was captured; rerun with OMNI_DEBUG_DB=1.`
+			);
+		}
 		reportDrizzleSdkResult(action, result);
+	} catch (error) {
+		dbg(
+			`caught error (exitCode=${String(exitCode)}, synthetic=${String(isSyntheticExitError(error))})`
+		);
+		if (debugDb) {
+			const err = error as { name?: unknown; message?: unknown; stack?: unknown } | undefined;
+			dbg(`caught error name=${String(err?.name ?? 'unknown')}`);
+			dbg(`caught error message=${String(err?.message ?? String(error))}`);
+			if (typeof err?.stack === 'string')
+				dbg(`caught error stack=${err.stack.split('\n').slice(0, 8).join('\n')}`);
+		}
+		if (exitCode !== undefined) {
+			if (exitCode === 0) {
+				log.success(`drizzle-kit ${action} completed.`);
+				return;
+			}
+			if (isSyntheticExitError(error)) {
+				throw new Error(`drizzle-kit ${action} exited with code ${exitCode}.`);
+			}
+			throw error;
+		}
+		throw error;
 	} finally {
+		process.exit = realExit;
+		(process.stdout.write as unknown) = origStdoutWrite as unknown as typeof process.stdout.write;
+		(process.stderr.write as unknown) = origStderrWrite as unknown as typeof process.stderr.write;
 		if (dbUrl) {
 			if (previousUrl === undefined) delete process.env.DATABASE_URL;
 			else process.env.DATABASE_URL = previousUrl;
 		}
+		dbg('cleanup complete');
 	}
 }
 
