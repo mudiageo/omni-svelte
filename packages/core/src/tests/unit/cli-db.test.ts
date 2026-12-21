@@ -238,6 +238,32 @@ describe('omni db drizzle commands', () => {
 		expect(logSuccessMock).toHaveBeenCalledWith('drizzle-kit generate completed.');
 	});
 
+	it('recovers real JSON error envelope written before intercepted non-zero exit', async () => {
+		sdkPushMock.mockImplementationOnce(async () => {
+			process.stdout.write(
+				JSON.stringify({
+					status: 'error',
+					error: { code: 'config_error', message: 'Cannot connect to database' }
+				}) + '\n'
+			);
+			try {
+				(process as NodeJS.Process & { exit: (code?: number) => never }).exit(1);
+			} catch (error) {
+				return {
+					status: 'error',
+					error: {
+						code: 'internal_error',
+						message: error instanceof Error ? error.message : String(error)
+					}
+				};
+			}
+		});
+
+		await expect(
+			handleDbCommand({ action: 'push', cwd: tempRoot, config: 'drizzle.config.ts' })
+		).rejects.toThrow(/Cannot connect to database/);
+	});
+
 	it('keeps studio on the CLI (long-running, not in SDK)', async () => {
 		writeFileSync(join(tempRoot, '.env'), 'DATABASE_URL=postgres://env/db\n');
 

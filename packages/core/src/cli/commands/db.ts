@@ -211,6 +211,7 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 
 	const realExit = process.exit.bind(process);
 	let exitCode: number | undefined;
+	let exitStack = '';
 	const exitSentinel = new Error('__OMNI_DRIZZLE_KIT_EXIT__');
 	const captured: string[] = [];
 	const capture = (chunk: unknown) => {
@@ -220,8 +221,9 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 				: chunk instanceof Uint8Array
 					? Buffer.from(chunk).toString('utf8')
 					: String(chunk ?? '');
-		if (text) captured.push(text);
-		if (captured.length > 40) captured.splice(0, captured.length - 40);
+		// Omni's own debug logs go through these same streams; keep them out of the captured drizzle output.
+		if (text && !text.includes('[omni:db]')) captured.push(text);
+		if (captured.length > 80) captured.splice(0, captured.length - 80);
 	};
 	const origStdoutWrite = process.stdout.write.bind(process.stdout);
 	const origStderrWrite = process.stderr.write.bind(process.stderr);
@@ -235,7 +237,9 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 	}) as typeof process.stderr.write;
 	(process as NodeJS.Process & { exit: (code?: number) => never }).exit = ((code?: number) => {
 		exitCode = typeof code === 'number' ? code : 0;
+		exitStack = new Error('process.exit stack').stack?.split('\n').slice(1, 8).join('\n') ?? '';
 		dbg(`intercepted process.exit(${String(exitCode)})`);
+		if (debugDb && exitStack) dbg(`exit stack:\n${exitStack}`);
 		throw exitSentinel;
 	}) as typeof process.exit;
 
@@ -248,6 +252,50 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 		const msg = (result as { error?: { message?: unknown } } | undefined)?.error?.message;
 		return typeof msg === 'string' && msg.includes('__OMNI_DRIZZLE_KIT_EXIT__');
 	};
+	const extractEnvelopeFromCaptured = (): DrizzleSdkResult | undefined => {
+		const text = captured.join('');
+		// drizzle-kit handlers often write the JSON envelope to stdout before calling process.exit().
+		// Because we intercept exit (and drizzle-kit may then wrap our sentinel), recover that envelope.
+		const lines = text
+			.split(/\r?\n/)
+			.map((l) => l.trim())
+			.filter(Boolean);
+		for (let i = lines.length - 1; i >= 0; i--) {
+			const line = lines[i];
+			if (!line.startsWith('{') || !line.includes('"status"')) continue;
+			try {
+				const parsed = JSON.parse(line) as DrizzleSdkResult;
+				if (
+					parsed &&
+					typeof parsed === 'object' &&
+					'status' in (parsed as Record<string, unknown>)
+				) {
+					if (!isSyntheticExitEnvelope(parsed)) return parsed;
+				}
+			} catch {
+				// ignore
+			}
+		}
+		// Fallback: attempt to parse any JSON object blobs.
+		const candidates = text.match(/\{[^\n\r]*\}/g) ?? [];
+		for (let i = candidates.length - 1; i >= 0; i--) {
+			const candidate = candidates[i];
+			if (!candidate.includes('"status"')) continue;
+			try {
+				const parsed = JSON.parse(candidate) as DrizzleSdkResult;
+				if (
+					parsed &&
+					typeof parsed === 'object' &&
+					'status' in (parsed as Record<string, unknown>)
+				) {
+					if (!isSyntheticExitEnvelope(parsed)) return parsed;
+				}
+			} catch {
+				// ignore
+			}
+		}
+		return undefined;
+	};
 
 	try {
 		dbg('calling drizzle-kit SDK...');
@@ -255,11 +303,24 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 		dbg(
 			`sdk returned (exitCode=${String(exitCode)}, status=${String((result as { status?: unknown } | undefined)?.status)})`
 		);
+		if (debugDb) {
+			try {
+				dbg(`sdk result=${JSON.stringify(result)}`);
+			} catch {
+				dbg('sdk result=[unserializable]');
+			}
+		}
 		if (exitCode !== undefined) {
+			const recovered = extractEnvelopeFromCaptured();
 			if (exitCode === 0) {
 				if (result && typeof result === 'object' && !isSyntheticExitEnvelope(result)) {
 					dbg('exit intercepted but real envelope returned; reporting envelope');
 					reportDrizzleSdkResult(action, result);
+					return;
+				}
+				if (recovered && !isSyntheticExitEnvelope(recovered)) {
+					dbg('exit intercepted; recovered real envelope from captured output');
+					reportDrizzleSdkResult(action, recovered);
 					return;
 				}
 				dbg('exit intercepted with synthetic/no envelope; reporting generic completion');
@@ -272,8 +333,25 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 				reportDrizzleSdkResult(action, result);
 				return;
 			}
-			const tail = captured.join('').trim().split(/\r?\n/).slice(-12).join('\n');
-			if (tail) log.error(`[omni:db] drizzle-kit output before exit:\n${tail}`);
+			if (recovered && !isSyntheticExitEnvelope(recovered)) {
+				dbg('non-zero exit intercepted; recovered real envelope from captured output');
+				reportDrizzleSdkResult(action, recovered);
+				return;
+			}
+			const tail = captured
+				.join('')
+				.trim()
+				.split(/\r?\n/)
+				.map((l) => l.trimEnd())
+				.filter(Boolean)
+				.slice(-20)
+				.join('\n');
+			if (tail) {
+				log.error(`[omni:db] drizzle-kit output before exit:\n${tail}`);
+				const compact = tail.replace(/\s+/g, ' ').slice(0, 500);
+				throw new Error(`drizzle-kit ${action} exited with code ${exitCode}: ${compact}`);
+			}
+			if (debugDb && exitStack) dbg(`process.exit call stack:\n${exitStack}`);
 			throw new Error(`drizzle-kit ${action} exited with code ${exitCode}.`);
 		}
 		reportDrizzleSdkResult(action, result);
@@ -281,6 +359,13 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 		dbg(
 			`caught error (exitCode=${String(exitCode)}, synthetic=${String(isSyntheticExitError(error))})`
 		);
+		if (debugDb) {
+			const err = error as { name?: unknown; message?: unknown; stack?: unknown } | undefined;
+			dbg(`caught error name=${String(err?.name ?? 'unknown')}`);
+			dbg(`caught error message=${String(err?.message ?? String(error))}`);
+			if (typeof err?.stack === 'string')
+				dbg(`caught error stack=${err.stack.split('\n').slice(0, 8).join('\n')}`);
+		}
 		if (exitCode !== undefined) {
 			if (exitCode === 0) {
 				log.success(`drizzle-kit ${action} completed.`);
