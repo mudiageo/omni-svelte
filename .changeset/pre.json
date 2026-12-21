@@ -2,12 +2,15 @@
 	"mode": "pre",
 	"tag": "next",
 	"changesets": [
+		"closed-auth",
 		"db-sdk-exit-guard",
 		"drizzle-cli-sdk",
 		"fix-db-env-and-output",
 		"fix-package-import-interpolation",
 		"fix-ts-user-hooks-virtual-id",
 		"pkg-pr-new-previews",
-		"restore-db-sdk-output"
+		"restore-db-sdk-output",
+		"schema-partial-indexes",
+		"schema-primitives"
 	]
 }
