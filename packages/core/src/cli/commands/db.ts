@@ -221,9 +221,8 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 				: chunk instanceof Uint8Array
 					? Buffer.from(chunk).toString('utf8')
 					: String(chunk ?? '');
-		// Omni's own debug logs go through these same streams; keep them out of the captured drizzle output.
-		if (text && !text.includes('[omni:db]')) captured.push(text);
-		if (captured.length > 80) captured.splice(0, captured.length - 80);
+		if (text) captured.push(text);
+		if (captured.length > 120) captured.splice(0, captured.length - 120);
 	};
 	const origStdoutWrite = process.stdout.write.bind(process.stdout);
 	const origStderrWrite = process.stderr.write.bind(process.stderr);
@@ -296,6 +295,19 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 		}
 		return undefined;
 	};
+	const drizzleOutputTail = () => {
+		const joined = captured.join('');
+		const cleaned = joined.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '\n');
+		const lines = cleaned
+			.split('\n')
+			.map((l) => l.trimEnd())
+			.filter((l) => l.trim().length > 0 && !l.includes('[omni:db]'));
+		const tail = lines.slice(-30).join('\n');
+		if (tail) return tail;
+		// Fallback: show raw tail so we don't lose non-line/ANSI-only output.
+		const raw = joined.replace(/\s+/g, ' ').trim();
+		return raw ? raw.slice(-800) : '';
+	};
 
 	try {
 		dbg('calling drizzle-kit SDK...');
@@ -312,6 +324,11 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 		}
 		if (exitCode !== undefined) {
 			const recovered = extractEnvelopeFromCaptured();
+			if (debugDb) {
+				dbg(`captured chunks=${String(captured.length)} chars=${String(captured.join('').length)}`);
+				const rawPreview = captured.join('').slice(0, 1200);
+				if (rawPreview) dbg(`captured preview=${JSON.stringify(rawPreview)}`);
+			}
 			if (exitCode === 0) {
 				if (result && typeof result === 'object' && !isSyntheticExitEnvelope(result)) {
 					dbg('exit intercepted but real envelope returned; reporting envelope');
@@ -338,21 +355,23 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 				reportDrizzleSdkResult(action, recovered);
 				return;
 			}
-			const tail = captured
-				.join('')
-				.trim()
-				.split(/\r?\n/)
-				.map((l) => l.trimEnd())
-				.filter(Boolean)
-				.slice(-20)
-				.join('\n');
+			const tail = drizzleOutputTail();
+			const rawLen = captured.join('').length;
 			if (tail) {
 				log.error(`[omni:db] drizzle-kit output before exit:\n${tail}`);
 				const compact = tail.replace(/\s+/g, ' ').slice(0, 500);
 				throw new Error(`drizzle-kit ${action} exited with code ${exitCode}: ${compact}`);
 			}
 			if (debugDb && exitStack) dbg(`process.exit call stack:\n${exitStack}`);
-			throw new Error(`drizzle-kit ${action} exited with code ${exitCode}.`);
+			if (rawLen > 0) {
+				const rawPreview = captured.join('').replace(/\s+/g, ' ').trim().slice(0, 500);
+				throw new Error(
+					`drizzle-kit ${action} exited with code ${exitCode} (captured ${rawLen} chars, no parseable message). Output: ${rawPreview}`
+				);
+			}
+			throw new Error(
+				`drizzle-kit ${action} exited with code ${exitCode}. No output was captured; rerun with OMNI_DEBUG_DB=1.`
+			);
 		}
 		reportDrizzleSdkResult(action, result);
 	} catch (error) {
