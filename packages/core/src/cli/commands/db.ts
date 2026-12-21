@@ -25,7 +25,29 @@ export interface DbCommandOptions {
 	script?: string;
 }
 
-type DrizzleAction = 'push' | 'pull' | 'generate' | 'check' | 'migrate';
+type SdkAction = 'push' | 'pull' | 'generate' | 'check' | 'migrate';
+
+interface DrizzleSdkResult {
+	status?: string;
+	dialect?: string;
+	migration_path?: string;
+	schemaPath?: string;
+	upgraded?: string[];
+	unresolved?: readonly unknown[];
+	error?: {
+		code?: string;
+		message?: string;
+		sql?: string;
+	};
+}
+
+const SDK_COMMANDS: Record<SdkAction, string> = {
+	push: 'push',
+	pull: 'pull',
+	generate: 'generate',
+	check: 'check',
+	migrate: 'up'
+};
 
 const CONFIG_FILENAMES = [
 	'drizzle.config.ts',
@@ -37,11 +59,7 @@ const CONFIG_FILENAMES = [
 export function resolveDrizzleConfigPath(cwd: string, config?: string): string | undefined {
 	if (config) return resolve(cwd, config);
 
-	const found = CONFIG_FILENAMES.map((filename) => join(cwd, filename)).find((path) =>
-		existsSync(path)
-	);
-
-	return found;
+	return CONFIG_FILENAMES.map((filename) => join(cwd, filename)).find((path) => existsSync(path));
 }
 
 export function loadEnvForDb(cwd: string): void {
@@ -59,8 +77,64 @@ export function loadEnvForDb(cwd: string): void {
 	}
 }
 
-export function buildDrizzleCommandArgs(action: DrizzleAction, config?: string): string[] {
-	return [action, ...(config ? ['--config', config] : [])];
+export function buildDrizzleSdkOptions(
+	action: SdkAction,
+	configPath?: string,
+	dbUrl?: string
+): Record<string, unknown> {
+	const options: Record<string, unknown> = {};
+
+	if (configPath) options.config = configPath;
+	if (dbUrl && (action === 'push' || action === 'pull')) options.url = dbUrl;
+
+	return options;
+}
+
+function describeSdkError(action: SdkAction, result: DrizzleSdkResult): string {
+	const error = result.error;
+	if (!error) return `drizzle-kit ${action} failed`;
+
+	return [
+		error.message || `drizzle-kit ${action} failed`,
+		error.code && `(${error.code})`,
+		error.sql && `SQL: ${error.sql}`
+	]
+		.filter(Boolean)
+		.join(' ');
+}
+
+export function reportDrizzleSdkResult(action: SdkAction, result: DrizzleSdkResult): void {
+	if (result.status === 'error') {
+		throw new Error(describeSdkError(action, result));
+	}
+
+	if (result.status === 'missing_hints') {
+		const count = result.unresolved?.length ?? 0;
+		throw new Error(
+			`drizzle-kit ${action} needs ${count} confirmation hint(s). ` +
+				'Resolve the data-loss/rename prompts in drizzle-kit and rerun.'
+		);
+	}
+
+	if (result.status === 'no_changes') {
+		log.info('No schema changes detected.');
+		return;
+	}
+
+	if (result.status === 'ok') {
+		if (action === 'generate' && result.migration_path) {
+			log.success(`Migration generated: ${pc.bold(result.migration_path)}`);
+		} else if (action === 'pull' && result.schemaPath) {
+			log.success(`Schema introspected: ${pc.bold(result.schemaPath)}`);
+		} else if (action === 'migrate' && result.upgraded?.length) {
+			log.success(`Applied ${result.upgraded.length} migration(s).`);
+		} else {
+			log.success(`drizzle-kit ${action} completed.`);
+		}
+		return;
+	}
+
+	throw new Error(`Unexpected drizzle-kit ${action} response: ${result.status ?? 'unknown'}`);
 }
 
 export async function handleDbCommand(options: DbCommandOptions): Promise<void> {
@@ -107,27 +181,38 @@ async function runDbSeed(cwd: string, script = 'db:seed') {
 	await runPackageScript(script, [], cwd);
 }
 
-async function runDrizzleCommand(
-	action: DrizzleAction,
-	cwd: string,
-	config?: string,
-	dbUrl?: string
-) {
+async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string, dbUrl?: string) {
 	const configPath = resolveDrizzleConfigPath(cwd, config);
 	loadEnvForDb(cwd);
-	if (dbUrl) process.env.DATABASE_URL = dbUrl;
+	const sdkOptions = buildDrizzleSdkOptions(action, configPath, dbUrl);
 
-	const args = buildDrizzleCommandArgs(action, config ?? configPath);
 	log.step(`Running ${pc.bold(`drizzle-kit ${action}`)}...`);
 
-	await runPackageExec('drizzle-kit', args, cwd, undefined, {
-		env: { ...process.env, ...(dbUrl ? { DATABASE_URL: dbUrl } : {}) }
-	});
+	const sdk = (await import('drizzle-kit/cli')) as unknown as Record<string, unknown>;
+	const command = sdk[SDK_COMMANDS[action]] as
+		| ((opts: Record<string, unknown>) => Promise<DrizzleSdkResult>)
+		| undefined;
+
+	if (typeof command !== 'function') {
+		throw new Error(`drizzle-kit SDK does not expose the ${action} command.`);
+	}
+
+	const previousUrl = process.env.DATABASE_URL;
+	if (dbUrl) process.env.DATABASE_URL = dbUrl;
+
+	try {
+		const result = await command(sdkOptions);
+		reportDrizzleSdkResult(action, result);
+	} finally {
+		if (dbUrl) {
+			if (previousUrl === undefined) delete process.env.DATABASE_URL;
+			else process.env.DATABASE_URL = previousUrl;
+		}
+	}
 }
 
 async function runDrizzleStudio(cwd: string, config?: string, dbUrl?: string) {
-	// Keep studio on the CLI: it needs the loaded config/schema runtime and starts a
-	// long-running server, which is not exposed by the Drizzle Kit SDK.
+	// Drizzle Kit studio is a long-running CLI server and is not exposed via the SDK.
 	const configPath = resolveDrizzleConfigPath(cwd, config);
 	loadEnvForDb(cwd);
 	if (dbUrl) process.env.DATABASE_URL = dbUrl;
