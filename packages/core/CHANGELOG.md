@@ -1,5 +1,11 @@
 # omni-svelte
 
+## 0.4.0-next.2
+
+### Patch Changes
+
+- fix: restore Drizzle Kit SDK for `omni db` commands and report clear command results/errors ([#114](https://github.com/mudiageo/omni-svelte/pull/114))
+
 ## 0.4.0-next.1
 
 ### Patch Changes
