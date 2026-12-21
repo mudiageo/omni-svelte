@@ -182,9 +182,17 @@ async function runDbSeed(cwd: string, script = 'db:seed') {
 }
 
 async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string, dbUrl?: string) {
+	const debugDb = process.env.OMNI_DEBUG_DB === '1' || process.env.OMNI_DEBUG_DB === 'true';
+	const dbg = (message: string) => {
+		if (debugDb) log.info(`[omni:db] ${message}`);
+	};
+
 	const configPath = resolveDrizzleConfigPath(cwd, config);
 	loadEnvForDb(cwd);
 	const sdkOptions = buildDrizzleSdkOptions(action, configPath, dbUrl);
+	dbg(`cwd=${cwd}`);
+	dbg(`config=${configPath ?? '(none)'}`);
+	dbg(`DATABASE_URL=${process.env.DATABASE_URL ? '(set)' : '(unset)'}`);
 
 	log.step(`Running ${pc.bold(`drizzle-kit ${action}`)}...`);
 
@@ -196,6 +204,7 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 	if (typeof command !== 'function') {
 		throw new Error(`drizzle-kit SDK does not expose the ${action} command.`);
 	}
+	dbg(`loaded drizzle-kit/cli command=${SDK_COMMANDS[action]}`);
 
 	const previousUrl = process.env.DATABASE_URL;
 	if (dbUrl) process.env.DATABASE_URL = dbUrl;
@@ -205,6 +214,7 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 	const exitSentinel = new Error('__OMNI_DRIZZLE_KIT_EXIT__');
 	(process as NodeJS.Process & { exit: (code?: number) => never }).exit = ((code?: number) => {
 		exitCode = typeof code === 'number' ? code : 0;
+		dbg(`intercepted process.exit(${String(exitCode)})`);
 		throw exitSentinel;
 	}) as typeof process.exit;
 
@@ -219,18 +229,25 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 	};
 
 	try {
+		dbg('calling drizzle-kit SDK...');
 		const result = await command(sdkOptions);
+		dbg(
+			`sdk returned (exitCode=${String(exitCode)}, status=${String((result as { status?: unknown } | undefined)?.status)})`
+		);
 		if (exitCode !== undefined) {
 			if (exitCode === 0) {
 				if (result && typeof result === 'object' && !isSyntheticExitEnvelope(result)) {
+					dbg('exit intercepted but real envelope returned; reporting envelope');
 					reportDrizzleSdkResult(action, result);
 					return;
 				}
+				dbg('exit intercepted with synthetic/no envelope; reporting generic completion');
 				log.success(`drizzle-kit ${action} completed.`);
 				return;
 			}
 			if (result && typeof result === 'object' && !isSyntheticExitEnvelope(result)) {
 				// drizzle-kit may have converted our intercepted exit into an envelope; prefer real envelope details.
+				dbg('non-zero exit intercepted but real envelope returned; reporting envelope');
 				reportDrizzleSdkResult(action, result);
 				return;
 			}
@@ -238,6 +255,9 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 		}
 		reportDrizzleSdkResult(action, result);
 	} catch (error) {
+		dbg(
+			`caught error (exitCode=${String(exitCode)}, synthetic=${String(isSyntheticExitError(error))})`
+		);
 		if (exitCode !== undefined) {
 			if (exitCode === 0) {
 				log.success(`drizzle-kit ${action} completed.`);
@@ -255,6 +275,7 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 			if (previousUrl === undefined) delete process.env.DATABASE_URL;
 			else process.env.DATABASE_URL = previousUrl;
 		}
+		dbg('cleanup complete');
 	}
 }
 
