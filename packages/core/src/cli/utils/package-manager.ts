@@ -99,8 +99,8 @@ export async function installDependencies(
 
 	const result = await execa(args.command, args.args, {
 		cwd,
-		stdout: 'inherit',
-		stderr: 'inherit',
+		stdout: ['inherit', 'pipe'],
+		stderr: ['inherit', 'pipe'],
 		all: true, // Merges stdout and stderr into result.all chronologically
 
 		// Kill child process when the parent exits (e.g. Ctrl+C)
@@ -148,8 +148,8 @@ export async function runPackageScript(
 	const command = getRunScriptArgs(pm.name, script, args);
 	const result = await execa(command.command, command.args, {
 		cwd,
-		stdout: 'inherit',
-		stderr: 'inherit',
+		stdout: ['inherit', 'pipe'],
+		stderr: ['inherit', 'pipe'],
 		all: true, // Merges stdout and stderr into result.all chronologically
 
 		// Kill child process when the parent exits (e.g. Ctrl+C)
@@ -191,8 +191,8 @@ export async function runPackageInstall(
 
 	const result = await execa(command.command, command.args, {
 		cwd,
-		stdout: 'inherit',
-		stderr: 'inherit',
+		stdout: ['inherit', 'pipe'],
+		stderr: ['inherit', 'pipe'],
 		all: true, // Merges stdout and stderr into result.all chronologically
 
 		// Kill child process when the parent exits (e.g. Ctrl+C)

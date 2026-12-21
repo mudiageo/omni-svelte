@@ -143,7 +143,7 @@ export async function handleInitCommand(options: InitCommandOptions): Promise<vo
 				addAllowBuildsIfPnpm({
 					cwd: projectPath,
 					packageManager,
-					packages: ['@prisma/client', 'better-sqlite3']
+					packages: ['@prisma/client', 'better-sqlite3', 'esbuild']
 				});
 
 				return installDependencies([options.omniPkg ?? 'omni-svelte'], {
