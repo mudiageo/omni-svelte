@@ -200,10 +200,28 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 	const previousUrl = process.env.DATABASE_URL;
 	if (dbUrl) process.env.DATABASE_URL = dbUrl;
 
+	const realExit = process.exit.bind(process);
+	let exitCode: number | undefined;
+	const exitSentinel = Symbol('drizzle-kit-exit');
+	(process as NodeJS.Process & { exit: (code?: number) => never }).exit = ((code?: number) => {
+		exitCode = typeof code === 'number' ? code : 0;
+		throw exitSentinel;
+	}) as typeof process.exit;
+
 	try {
 		const result = await command(sdkOptions);
 		reportDrizzleSdkResult(action, result);
+	} catch (error) {
+		if (error === exitSentinel) {
+			if ((exitCode ?? 0) === 0) {
+				log.success(`drizzle-kit ${action} completed.`);
+				return;
+			}
+			throw new Error(`drizzle-kit ${action} exited with code ${exitCode ?? 1}.`);
+		}
+		throw error;
 	} finally {
+		process.exit = realExit;
 		if (dbUrl) {
 			if (previousUrl === undefined) delete process.env.DATABASE_URL;
 			else process.env.DATABASE_URL = previousUrl;
