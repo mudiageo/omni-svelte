@@ -21,6 +21,8 @@ const {
 	boolean,
 	timestamp,
 	json,
+	jsonb,
+	uuid,
 	pgEnum,
 	index,
 	uniqueIndex
@@ -95,14 +97,23 @@ function generateColumn(
 			column = boolean(fieldName);
 			break;
 		case 'date':
+			column = timestamp(fieldName);
+			break;
 		case 'timestamp':
 		case 'datetime':
-			column = timestamp(fieldName);
+		case 'timestamptz':
+			column = timestamp(fieldName, field.withTimezone ? { withTimezone: true } : undefined);
 			break;
 		case 'json':
 		case 'array':
 		case 'richtext':
 			column = json(fieldName);
+			break;
+		case 'jsonb':
+			column = jsonb(fieldName);
+			break;
+		case 'uuid':
+			column = uuid(fieldName);
 			break;
 		case 'enum':
 			const enumName = `${fieldName}Enum`;
@@ -171,7 +182,9 @@ function generateColumn(
 	if (field.required && !field.primary) {
 		column = column.notNull();
 	}
-	if (field.default !== undefined) {
+	if (field.defaultRandom) {
+		column = column.defaultRandom();
+	} else if (field.default !== undefined) {
 		column = column.default(field.default);
 	}
 
@@ -543,12 +556,19 @@ ${allTypes.join('\n\n')}`;
 				case 'date':
 				case 'timestamp':
 				case 'datetime':
+				case 'timestamptz':
 					types.add('timestamp');
 					break;
 				case 'json':
 				case 'richtext':
 				case 'array':
 					types.add('json');
+					break;
+				case 'jsonb':
+					types.add('jsonb');
+					break;
+				case 'uuid':
+					types.add('uuid');
 					break;
 				case 'money':
 					types.add('decimal');
@@ -694,10 +714,21 @@ ${allTypes.join('\n\n')}`;
 			case 'boolean':
 				columnDef = `boolean('${name}')`;
 				break;
+			case 'timestamptz':
+				columnDef = `timestamp('${name}', { withTimezone: true })`;
+				break;
 			case 'date':
 			case 'timestamp':
 			case 'datetime':
-				columnDef = `timestamp('${name}')`;
+				columnDef = field.withTimezone
+					? `timestamp('${name}', { withTimezone: true })`
+					: `timestamp('${name}')`;
+				break;
+			case 'jsonb':
+				columnDef = `jsonb('${name}')`;
+				break;
+			case 'uuid':
+				columnDef = `uuid('${name}')`;
 				break;
 			case 'json':
 			case 'richtext':
@@ -746,7 +777,9 @@ ${allTypes.join('\n\n')}`;
 		if (field.primary) columnDef += '.primaryKey()';
 		if (field.required && !field.primary) columnDef += '.notNull()';
 		if (field.unique) columnDef += '.unique()';
-		if (field.default !== undefined) {
+		if (field.defaultRandom) {
+			columnDef += '.defaultRandom()';
+		} else if (field.default !== undefined) {
 			const d = field.default;
 			if (d === null) {
 				columnDef += `.default(null)`;

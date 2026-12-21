@@ -326,6 +326,10 @@ export class RegexSchemaParser implements ISchemaParser {
 				if (fieldDef.includes('.required()')) field.required = true;
 				if (fieldDef.includes('.unique()')) field.unique = true;
 				if (fieldDef.includes('.optional()')) field.optional = true;
+				if (fieldDef.includes('.defaultRandom()')) field.defaultRandom = true;
+				if (fieldDef.includes('withTimezone')) field.withTimezone = true;
+				// timestamptz implies withTimezone
+				if (fluentTypeMatch[1] === 'timestamptz') field.withTimezone = true;
 				if (fieldDef.includes('.hidden()')) field.hidden = true;
 
 				if (field.type === 'reference') {
@@ -786,6 +790,10 @@ export class ASTSchemaParser implements ISchemaParser {
 				if (text.includes('.required()')) fieldDef.required = true;
 				if (text.includes('.unique()')) fieldDef.unique = true;
 				if (text.includes('.optional()')) fieldDef.optional = true;
+				if (text.includes('.defaultRandom()')) fieldDef.defaultRandom = true;
+				if (text.includes('withTimezone')) fieldDef.withTimezone = true;
+				// timestamptz implies withTimezone
+				if (fluentTypeMatch[1] === 'timestamptz') fieldDef.withTimezone = true;
 				if (text.includes('.hidden()')) fieldDef.hidden = true;
 
 				if (fieldDef.type === 'reference') {

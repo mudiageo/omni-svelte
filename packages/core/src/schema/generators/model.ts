@@ -147,11 +147,13 @@ function determineCasts(
 	Object.entries(schema.fields).forEach(([fieldName, field]) => {
 		switch (field.type) {
 			case 'json':
+			case 'jsonb':
 			case 'array':
 				casts[fieldName] = 'json';
 				break;
 			case 'date':
 			case 'timestamp':
+			case 'timestamptz':
 			case 'datetime':
 				casts[fieldName] = 'date';
 				break;
@@ -496,10 +498,12 @@ export class ${className}Model extends Model {
 		Object.entries(this.schema.fields).forEach(([name, field]) => {
 			switch (field.type) {
 				case 'json':
+				case 'jsonb':
 					casts.push(`${name}: 'json' as const`);
 					break;
 				case 'date':
 				case 'timestamp':
+				case 'timestamptz':
 				case 'datetime':
 					casts.push(`${name}: 'date' as const`);
 					break;

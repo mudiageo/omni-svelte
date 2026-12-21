@@ -12,7 +12,10 @@ export type FieldType =
 	| 'boolean'
 	| 'date'
 	| 'timestamp'
+	| 'timestamptz'
 	| 'json'
+	| 'jsonb'
+	| 'uuid'
 	| 'enum'
 	| 'serial'
 	| 'email'
@@ -36,6 +39,8 @@ export interface FieldDefinition {
 	required?: boolean;
 	unique?: boolean;
 	default?: any;
+	defaultRandom?: boolean;
+	withTimezone?: boolean;
 	optional?: boolean;
 	hidden?: boolean;
 	hash?: boolean | 'bcrypt' | 'argon2'; // for passwords
