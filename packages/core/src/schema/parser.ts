@@ -1,6 +1,43 @@
 import * as ts from 'typescript';
 import { readFileSync } from 'fs';
 import type { Schema, FieldDefinition, SchemaConfig } from './types.js';
+import { isIndexWhereExpr } from './where.js';
+
+class IndexWhereValidationError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'IndexWhereValidationError';
+	}
+}
+
+const INDEX_WHERE_OPS = new Set([
+	'isNull',
+	'isNotNull',
+	'eq',
+	'ne',
+	'gt',
+	'gte',
+	'lt',
+	'lte',
+	'and',
+	'or'
+]);
+
+function requireWhereField(value: unknown, helper: string): string {
+	if (typeof value !== 'string' || value.trim() === '') {
+		throw new IndexWhereValidationError(`${helper}() expects a non-empty field name`);
+	}
+	return value;
+}
+
+function isWhereValue(value: unknown): boolean {
+	return (
+		value === null ||
+		typeof value === 'string' ||
+		typeof value === 'number' ||
+		typeof value === 'boolean'
+	);
+}
 
 /**
  * Parser strategy interface
@@ -36,6 +73,7 @@ export class SchemaParser implements ISchemaParser {
 			const astParser = new ASTSchemaParser(this.config);
 			return await astParser.parseSchemas(filePath);
 		} catch (error) {
+			if (error instanceof IndexWhereValidationError) throw error;
 			if (this.config.dev?.logLevel !== 'silent') {
 				console.error(`AST parsing failed for ${filePath}:`, error);
 			}
@@ -583,6 +621,7 @@ export class ASTSchemaParser implements ISchemaParser {
 
 			return this.extractSchemas();
 		} catch (error) {
+			if (error instanceof IndexWhereValidationError) throw error;
 			console.warn(`Failed to parse schema file ${filePath}:`, error);
 
 			// Fallback to regex if enabled
@@ -677,6 +716,7 @@ export class ASTSchemaParser implements ISchemaParser {
 				filePath: this.filePath
 			};
 		} catch (error) {
+			if (error instanceof IndexWhereValidationError) throw error;
 			console.warn(`Error parsing schema declaration in ${this.filePath}:`, error);
 			return null;
 		}
@@ -1067,8 +1107,57 @@ export class ASTSchemaParser implements ISchemaParser {
 			return obj;
 		}
 
+		// Parse index-where helper calls like isNull('deletedAt') / and(...)
+		if (ts.isCallExpression(node)) {
+			const callee = node.expression;
+			const name = ts.isIdentifier(callee) ? callee.text : undefined;
+			if (name && INDEX_WHERE_OPS.has(name)) {
+				const args = node.arguments.map((a) => this.parsePropertyValue(a));
+				if (name === 'and' || name === 'or') {
+					if (args.length === 0) {
+						throw new IndexWhereValidationError(`${name}() expects at least one predicate`);
+					}
+					if (!args.every(isIndexWhereExpr)) {
+						throw new IndexWhereValidationError(`${name}() only accepts index where predicates`);
+					}
+					return { $op: name, args };
+				}
+				if (name === 'isNull' || name === 'isNotNull') {
+					if (args.length !== 1) {
+						throw new IndexWhereValidationError(`${name}() expects exactly 1 field argument`);
+					}
+					return { $op: name, field: requireWhereField(args[0], name) };
+				}
+				if (args.length !== 2) {
+					throw new IndexWhereValidationError(
+						`${name}() expects exactly 2 arguments: field and value`
+					);
+				}
+				if (!isWhereValue(args[1])) {
+					throw new IndexWhereValidationError(`${name}() value must be a scalar or null`);
+				}
+				return { $op: name, field: requireWhereField(args[0], name), value: args[1] };
+			}
+			return node.getText(this.sourceFile);
+		}
+
+		if (ts.isNoSubstitutionTemplateLiteral(node)) {
+			return node.text;
+		}
+
+		// Handle sql`...` tagged template (raw SQL escape hatch) as a string
+		if (ts.isTaggedTemplateExpression(node)) {
+			const tag = ts.isIdentifier(node.tag) ? node.tag.text : '';
+			if (tag === 'sql') {
+				const tpl = node.template;
+				if (ts.isNoSubstitutionTemplateLiteral(tpl)) return tpl.text;
+				return tpl.getText(this.sourceFile);
+			}
+			return node.getText(this.sourceFile);
+		}
+
 		// For template literals, identifiers, etc., return string representation
-		if (ts.isTemplateExpression(node) || ts.isIdentifier(node) || ts.isCallExpression(node)) {
+		if (ts.isTemplateExpression(node) || ts.isIdentifier(node)) {
 			return node.getText(this.sourceFile);
 		}
 
