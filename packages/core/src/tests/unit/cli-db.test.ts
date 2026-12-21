@@ -216,6 +216,28 @@ describe('omni db drizzle commands', () => {
 		);
 	});
 
+	it('ignores synthetic exit envelope when drizzle-kit catches the intercepted exit', async () => {
+		sdkGenerateMock.mockImplementationOnce(async () => {
+			try {
+				(process as NodeJS.Process & { exit: (code?: number) => never }).exit(0);
+			} catch (error) {
+				return {
+					status: 'error',
+					error: {
+						code: 'internal_error',
+						message: error instanceof Error ? error.message : String(error)
+					}
+				};
+			}
+		});
+
+		await expect(
+			handleDbCommand({ action: 'generate', cwd: tempRoot, config: 'drizzle.config.ts' })
+		).resolves.toBeUndefined();
+
+		expect(logSuccessMock).toHaveBeenCalledWith('drizzle-kit generate completed.');
+	});
+
 	it('keeps studio on the CLI (long-running, not in SDK)', async () => {
 		writeFileSync(join(tempRoot, '.env'), 'DATABASE_URL=postgres://env/db\n');
 

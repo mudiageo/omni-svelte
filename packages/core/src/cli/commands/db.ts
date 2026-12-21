@@ -202,22 +202,51 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 
 	const realExit = process.exit.bind(process);
 	let exitCode: number | undefined;
-	const exitSentinel = Symbol('drizzle-kit-exit');
+	const exitSentinel = new Error('__OMNI_DRIZZLE_KIT_EXIT__');
 	(process as NodeJS.Process & { exit: (code?: number) => never }).exit = ((code?: number) => {
 		exitCode = typeof code === 'number' ? code : 0;
 		throw exitSentinel;
 	}) as typeof process.exit;
 
+	const isSyntheticExitError = (error: unknown) =>
+		error === exitSentinel ||
+		(error instanceof Error && error.message === '__OMNI_DRIZZLE_KIT_EXIT__') ||
+		(typeof (error as { message?: unknown } | undefined)?.message === 'string' &&
+			(error as { message: string }).message.includes('__OMNI_DRIZZLE_KIT_EXIT__'));
+	const isSyntheticExitEnvelope = (result: unknown) => {
+		const msg = (result as { error?: { message?: unknown } } | undefined)?.error?.message;
+		return typeof msg === 'string' && msg.includes('__OMNI_DRIZZLE_KIT_EXIT__');
+	};
+
 	try {
 		const result = await command(sdkOptions);
-		reportDrizzleSdkResult(action, result);
-	} catch (error) {
-		if (error === exitSentinel) {
-			if ((exitCode ?? 0) === 0) {
+		if (exitCode !== undefined) {
+			if (exitCode === 0) {
+				if (result && typeof result === 'object' && !isSyntheticExitEnvelope(result)) {
+					reportDrizzleSdkResult(action, result);
+					return;
+				}
 				log.success(`drizzle-kit ${action} completed.`);
 				return;
 			}
-			throw new Error(`drizzle-kit ${action} exited with code ${exitCode ?? 1}.`);
+			if (result && typeof result === 'object' && !isSyntheticExitEnvelope(result)) {
+				// drizzle-kit may have converted our intercepted exit into an envelope; prefer real envelope details.
+				reportDrizzleSdkResult(action, result);
+				return;
+			}
+			throw new Error(`drizzle-kit ${action} exited with code ${exitCode}.`);
+		}
+		reportDrizzleSdkResult(action, result);
+	} catch (error) {
+		if (exitCode !== undefined) {
+			if (exitCode === 0) {
+				log.success(`drizzle-kit ${action} completed.`);
+				return;
+			}
+			if (isSyntheticExitError(error)) {
+				throw new Error(`drizzle-kit ${action} exited with code ${exitCode}.`);
+			}
+			throw error;
 		}
 		throw error;
 	} finally {
