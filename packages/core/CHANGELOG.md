@@ -1,5 +1,15 @@
 # omni-svelte
 
+## 0.4.0-next.4
+
+### Minor Changes
+
+- feat: support invite-only registration via `emailAndPassword.disableSignUp` and document scoped session cookie prefixes with `advanced.cookiePrefix` ([#105](https://github.com/mudiageo/omni-svelte/pull/105))
+
+- feat: support partial and filtered indexes with a serializable `where` DSL (object shorthand + Drizzle-mirroring predicate helpers) plus a raw SQL string escape hatch ([#104](https://github.com/mudiageo/omni-svelte/pull/104))
+
+- feat: add `uuid`, `jsonb`, and `timestamptz` field builders, `.defaultRandom()`, and `timestamp({ withTimezone: true })` support to the schema API ([#103](https://github.com/mudiageo/omni-svelte/pull/103))
+
 ## 0.4.0-next.3
 
 ### Patch Changes
