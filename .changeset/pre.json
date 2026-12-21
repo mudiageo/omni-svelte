@@ -6,6 +6,7 @@
 		"fix-db-env-and-output",
 		"fix-package-import-interpolation",
 		"fix-ts-user-hooks-virtual-id",
-		"pkg-pr-new-previews"
+		"pkg-pr-new-previews",
+		"restore-db-sdk-output"
 	]
 }
