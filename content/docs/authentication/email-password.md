@@ -46,6 +46,24 @@ if (error) console.error(error.message);
 else console.log('Signed up:', data.user.id);
 ```
 
+## Closed / invite-only sign-up
+
+Set `emailAndPassword.disableSignUp: true` to reject public registration. Better Auth will reject `POST /api/auth/sign-up/email` with an error, so you can gate registration behind your own invite flow:
+
+```js
+omniSvelte({
+	auth: {
+		enabled: true,
+		emailAndPassword: {
+			enabled: true,
+			disableSignUp: true // no public sign-ups
+		}
+	}
+});
+```
+
+Create users through an invite flow (e.g. an admin-only server action using `auth.api.createUser` from Better Auth's `admin` plugin) or an approval workflow instead of the public sign-up endpoint.
+
 ## Sign in
 
 ```ts

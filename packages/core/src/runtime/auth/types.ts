@@ -25,6 +25,8 @@ export interface AuthConfig {
 	// Email & Password
 	emailAndPassword?: {
 		enabled: boolean;
+		/** Reject public sign-ups (invite-only registration). Passed through to Better Auth. */
+		disableSignUp?: boolean;
 		requireEmailVerification?: boolean;
 		autoSignIn?: boolean;
 		minPasswordLength?: number;
