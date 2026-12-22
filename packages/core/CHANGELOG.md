@@ -1,5 +1,17 @@
 # omni-svelte
 
+## 0.4.0-next.5
+
+### Patch Changes
+
+- fix: generate matching Better Auth client plugins (including `twoFactorClient`) from enabled server plugins ([#122](https://github.com/mudiageo/omni-svelte/pull/122))
+
+- fix: emit `emailAndPassword.sendResetPassword` and `emailVerification.sendVerificationEmail` in generated Better Auth config with destructured `{ user, url }` and fire-and-forget (`void`) email sending to avoid timing attacks ([#122](https://github.com/mudiageo/omni-svelte/pull/122))
+
+- fix(cli): allow `esbuild` build scripts in `pnpm-workspace.yaml` during `init` and `migrate`, and fix `execa` output capture so `ERR_PNPM_IGNORED_BUILDS` warnings display ([#120](https://github.com/mudiageo/omni-svelte/pull/120))
+
+- fix(cli): keep partially created project directories on init failure and print next steps instead of deleting the scaffold ([#120](https://github.com/mudiageo/omni-svelte/pull/120))
+
 ## 0.4.0-next.4
 
 ### Minor Changes
