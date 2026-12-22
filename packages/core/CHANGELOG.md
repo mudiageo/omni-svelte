@@ -1,5 +1,13 @@
 # omni-svelte
 
+## 0.3.3
+
+### Patch Changes
+
+- fix(cli): allow `esbuild` build scripts in `pnpm-workspace.yaml` during `init` and `migrate`, and fix `execa` output capture so `ERR_PNPM_IGNORED_BUILDS` warnings display ([#121](https://github.com/mudiageo/omni-svelte/pull/121))
+
+- fix(cli): keep partially created project directories on init failure and print next steps instead of deleting the scaffold ([#121](https://github.com/mudiageo/omni-svelte/pull/121))
+
 ## 0.3.2
 
 ### Patch Changes
