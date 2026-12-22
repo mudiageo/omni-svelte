@@ -37,4 +37,22 @@ describe('Closed auth (PR 4)', () => {
 		const code = await generatedCode({ advanced: { cookiePrefix: 'mc-admin' } });
 		expect(code).toContain("cookiePrefix: 'mc-admin'");
 	});
+
+	it('emits Better Auth sendResetPassword with destructured user and url', async () => {
+		const code = await generatedCode({
+			emailAndPassword: { enabled: true, sendResetPasswordEmail: true }
+		});
+		expect(code).toContain('sendResetPassword: async ({ user, url }, request)');
+		expect(code).toContain("import('omni-svelte/mail')");
+		expect(code).toContain('sendResetPasswordEmail(user, url, request)');
+		expect(code).not.toContain('sendResetPasswordEmail:');
+	});
+
+	it('destructures user and url for sendVerificationEmail', async () => {
+		const code = await generatedCode({
+			emailAndPassword: { enabled: true, sendVerificationEmail: true }
+		});
+		expect(code).toContain('sendVerificationEmail: async ({ user, url }, request)');
+		expect(code).toContain('sendVerificationEmail(user, url, request)');
+	});
 });
