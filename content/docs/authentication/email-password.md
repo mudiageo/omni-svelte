@@ -133,6 +133,34 @@ await authClient.resetPassword({
 });
 ```
 
+## Reset & verification emails
+
+Enable the built-in mail helpers with `sendResetPasswordEmail` and `sendVerificationEmail` in your `emailAndPassword` config:
+
+```js
+// vite.config.ts
+omni: {
+	auth: {
+		enabled: true,
+		emailAndPassword: {
+			enabled: true,
+			requireEmailVerification: true,
+			sendResetPasswordEmail: true,
+			sendVerificationEmail: true
+		}
+	}
+}
+```
+
+OmniSvelte generates the corresponding Better Auth callbacks in `__generated__/config.js`:
+
+- `emailAndPassword.sendResetPassword` calls `sendResetPasswordEmail` from `omni-svelte/mail`.
+- `emailVerification.sendVerificationEmail` calls `sendVerificationEmail` from `omni-svelte/mail`.
+
+Both callbacks destructure `{ user, url }` from Better Auth's payload and invoke the mail helper with `void` (fire-and-forget) instead of awaiting it. Awaiting the email send can leak whether an account exists through response timing. On serverless platforms, use `waitUntil` or a similar mechanism in your mail provider to ensure the email is delivered after the response is sent.
+
+The mail helpers read your mail provider configuration from `omni-svelte/mail`. Because the generated config is auto-generated (do not edit it), keep custom templates in your mail provider or supply your own auth instance if you need bespoke callbacks.
+
 ## User schema
 
 Better-Auth automatically creates the following tables when you run `pnpm db:push`:

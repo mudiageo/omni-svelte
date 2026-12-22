@@ -21,6 +21,8 @@ omni: {
 }
 ```
 
+Enabling `twoFactor` on the server automatically generates the matching `twoFactorClient` plugin in `$auth/client` (from `better-auth/client/plugins`), so `authClient.twoFactor.*` is available without manual client wiring. Only client-safe options (such as `twoFactorPage`) are forwarded to the browser; server-side callbacks like `otpOptions.sendOTP` stay on the server.
+
 ### Setup flow
 
 ```ts
