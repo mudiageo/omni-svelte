@@ -3,7 +3,7 @@ import { handleInitCommand } from '../../cli/commands/init.js';
 import * as runStep from '../../cli/utils/run-step.js';
 import * as pm from '../../cli/utils/package-manager.js';
 import * as fs from 'fs';
-import * as projectUtils from '../../cli/utils/project.js';
+import * as prompts from '@clack/prompts';
 
 vi.mock('../../cli/utils/run-step.js');
 vi.mock('../../cli/utils/package-manager.js');
@@ -68,5 +68,42 @@ describe('init command', () => {
 
 		const writtenJson = JSON.parse(writeCall![1] as string);
 		expect(writtenJson.dependencies['omni-svelte']).toBe('^1.2.3');
+	});
+
+	it('should allow esbuild alongside @prisma/client and better-sqlite3 for vp/pnpm', async () => {
+		vi.spyOn(runStep, 'runStep').mockImplementation(async (_label, cb) => {
+			await cb();
+			return true;
+		});
+		vi.spyOn(pm, 'runPackageExec').mockResolvedValue({ name: 'vp', cwd: '.' });
+		vi.spyOn(pm, 'installDependencies').mockResolvedValue({ name: 'vp', cwd: '.' });
+		vi.spyOn(pm, 'runPackageInstall').mockResolvedValue({ name: 'vp', cwd: '.' });
+
+		await handleInitCommand({ skipInstall: false, name: 'my-app', packageManager: 'vp' });
+
+		expect(pm.addAllowBuildsIfPnpm).toHaveBeenCalledWith(
+			expect.objectContaining({
+				packageManager: 'vp',
+				packages: ['@prisma/client', 'better-sqlite3', 'esbuild']
+			})
+		);
+	});
+
+	it('keeps the partially created project directory and shows next steps when install fails', async () => {
+		vi.mocked(runStep.runStep).mockImplementation(async (label: string, cb: any) => {
+			if (label === 'Installing omni-svelte') return false;
+			await cb();
+			return true;
+		});
+
+		await handleInitCommand({ name: 'my-app', packageManager: 'pnpm' });
+
+		expect(fs.rmSync).not.toHaveBeenCalled();
+		expect(prompts.note).toHaveBeenCalled();
+		const [steps, title] = vi.mocked(prompts.note).mock.calls[0];
+		expect(title).toBe('Next steps');
+		expect(steps).toContain('cd my-app');
+		expect(steps).toContain('pnpm approve-builds');
+		expect(steps).toContain('pnpm run dev');
 	});
 });
