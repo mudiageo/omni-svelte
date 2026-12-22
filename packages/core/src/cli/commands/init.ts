@@ -1,6 +1,6 @@
-import { cancel, intro, isCancel, log, note, outro, select, text } from '@clack/prompts';
+import { cancel, intro, isCancel, note, outro, select, text } from '@clack/prompts';
 import pc from 'picocolors';
-import { existsSync, rmSync, readFileSync, writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { addOmniToViteConfig } from '../utils/project.js';
 import {
@@ -63,19 +63,17 @@ export async function handleInitCommand(options: InitCommandOptions): Promise<vo
 	const root = options.cwd ?? process.cwd();
 	const projectPath = join(root, projectName);
 
-	// Track whether the project dir was created so we can clean up on failure
-	const projectExistedBefore = existsSync(projectPath);
-
-	// Helper to clean up a partially-created project directory on failure
-	const cleanupOnFailure = () => {
-		if (!projectExistedBefore && existsSync(projectPath)) {
-			try {
-				rmSync(projectPath, { recursive: true, force: true });
-				log.warn(`Cleaned up partially created directory: ${pc.dim(projectPath)}`);
-			} catch {
-				log.warn(`Could not clean up ${projectPath} — please remove it manually.`);
-			}
+	// Print actionable next steps on failure. Never delete a partially-created
+	// project directory — the user may want to fix the issue (e.g. approve pnpm
+	// build scripts) and resume manually instead of losing their scaffold.
+	const showNextStepsOnFailure = () => {
+		let nextSteps = `cd ${projectName}\n`;
+		if (packageManager === 'pnpm' || packageManager === 'vp') {
+			nextSteps += `${packageManager === 'vp' ? 'vp pm' : 'pnpm'} approve-builds\n`;
 		}
+		nextSteps += `${packageManager} install\n`;
+		nextSteps += `${packageManager} run dev`;
+		note(nextSteps, 'Next steps');
 	};
 
 	// runStep prints the step label and wraps the subprocess in try/catch.
@@ -100,7 +98,7 @@ export async function handleInitCommand(options: InitCommandOptions): Promise<vo
 			)
 		))
 	) {
-		cleanupOnFailure();
+		showNextStepsOnFailure();
 		return;
 	}
 
@@ -134,7 +132,7 @@ export async function handleInitCommand(options: InitCommandOptions): Promise<vo
 		});
 
 		if (!success) {
-			cleanupOnFailure();
+			showNextStepsOnFailure();
 			return;
 		}
 	} else {
@@ -152,7 +150,7 @@ export async function handleInitCommand(options: InitCommandOptions): Promise<vo
 				});
 			}))
 		) {
-			cleanupOnFailure();
+			showNextStepsOnFailure();
 			return;
 		}
 	}
@@ -161,7 +159,7 @@ export async function handleInitCommand(options: InitCommandOptions): Promise<vo
 	if (
 		!(await runInProcessStep('Configuring vite plugin', () => addOmniToViteConfig(projectPath)))
 	) {
-		cleanupOnFailure();
+		showNextStepsOnFailure();
 		return;
 	}
 
@@ -173,7 +171,7 @@ export async function handleInitCommand(options: InitCommandOptions): Promise<vo
 				runPackageInstall(projectPath, packageManager)
 			))
 		) {
-			cleanupOnFailure();
+			showNextStepsOnFailure();
 			return;
 		}
 	}
