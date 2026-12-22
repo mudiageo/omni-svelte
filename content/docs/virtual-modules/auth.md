@@ -82,3 +82,7 @@ await authClient.changePassword({ currentPassword, newPassword });
 // Update user
 await authClient.updateUser({ name: 'New Name' });
 ```
+
+### Generated client plugins
+
+`$auth/client` automatically registers client plugins that match the server plugins enabled in your config — for example, `plugins.twoFactor: true` generates `twoFactorClient()` in `__generated__/client-config.js`, enabling `authClient.twoFactor.*`. Only client-safe plugin options are forwarded to the browser.

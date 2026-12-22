@@ -38,21 +38,27 @@ describe('Closed auth (PR 4)', () => {
 		expect(code).toContain("cookiePrefix: 'mc-admin'");
 	});
 
-	it('emits Better Auth sendResetPassword with destructured user and url', async () => {
+	it('emits fire-and-forget Better Auth sendResetPassword with destructured user and url', async () => {
 		const code = await generatedCode({
 			emailAndPassword: { enabled: true, sendResetPasswordEmail: true }
 		});
 		expect(code).toContain('sendResetPassword: async ({ user, url }, request)');
 		expect(code).toContain("import('omni-svelte/mail')");
-		expect(code).toContain('sendResetPasswordEmail(user, url, request)');
+		expect(code).toContain('void sendResetPasswordEmail(user, url, request)');
 		expect(code).not.toContain('sendResetPasswordEmail:');
 	});
 
-	it('destructures user and url for sendVerificationEmail', async () => {
+	it('emits fire-and-forget sendVerificationEmail under emailVerification', async () => {
 		const code = await generatedCode({
 			emailAndPassword: { enabled: true, sendVerificationEmail: true }
 		});
+		expect(code).toContain('emailVerification: {');
 		expect(code).toContain('sendVerificationEmail: async ({ user, url }, request)');
-		expect(code).toContain('sendVerificationEmail(user, url, request)');
+		expect(code).toContain('void sendVerificationEmail(user, url, request)');
+		const emailAndPasswordBlock = code.slice(
+			code.indexOf('emailAndPassword: {'),
+			code.indexOf('emailVerification: {')
+		);
+		expect(emailAndPasswordBlock).not.toContain('sendVerificationEmail');
 	});
 });

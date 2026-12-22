@@ -28,6 +28,8 @@ export const config = {
   
   ${this.generateEmailPasswordConfig(authConfig.emailAndPassword)}
   
+  ${this.generateEmailVerificationConfig(authConfig.emailAndPassword?.sendVerificationEmail)}
+  
   ${this.generateSessionConfig(authConfig.session)}
   
   ${this.generateSecurityConfig(authConfig.security)}
@@ -189,21 +191,30 @@ export default config;
 		}
 
 		if (config.sendResetPasswordEmail) {
+			// Do not await the email send: awaiting can leak whether an account exists
+			// through response timing. On serverless platforms use waitUntil (or similar)
+			// for the mail helper to guarantee delivery after the response is sent.
 			configLines.push(`  sendResetPassword: async ({ user, url }, request) => {
     const { sendResetPasswordEmail } = await import('${'omni-svelte'}/mail');
-    return sendResetPasswordEmail(user, url, request);
-  },`);
-		}
-
-		if (config.sendVerificationEmail) {
-			configLines.push(`  sendVerificationEmail: async ({ user, url }, request) => {
-    const { sendVerificationEmail } = await import('${'omni-svelte'}/mail');
-    return sendVerificationEmail(user, url, request);
+    void sendResetPasswordEmail(user, url, request);
   },`);
 		}
 
 		configLines.push('},');
 		return configLines.join('\n  ');
+	}
+
+	private generateEmailVerificationConfig(enabled?: boolean) {
+		if (!enabled) return '';
+
+		// Better Auth expects sendVerificationEmail under emailVerification, and the
+		// email send should be fire-and-forget to avoid timing attacks.
+		return `emailVerification: {
+  sendVerificationEmail: async ({ user, url }, request) => {
+    const { sendVerificationEmail } = await import('${'omni-svelte'}/mail');
+    void sendVerificationEmail(user, url, request);
+  }
+},`;
 	}
 
 	private generateSessionConfig(config?: AuthConfig['session']) {
