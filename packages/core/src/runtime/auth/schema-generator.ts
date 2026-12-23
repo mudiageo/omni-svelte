@@ -3,9 +3,22 @@ import { resolve } from 'path';
 import { pathToFileURL } from 'url';
 import { mkdirp, write_if_changed, read } from '../../utils/filesystem.js';
 import { runtime_directory } from '../../utils/index.js';
-import { generateDrizzleSchema } from 'auth/api';
+import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2';
 import { getAuthTables } from 'better-auth/db';
 import crypto from 'crypto';
+
+/**
+ * Producer version recorded in `.omni/auth-schema.meta.json` and hashed into
+ * `configHash`. Bump whenever the emitted schema format changes (for example,
+ * switching emitters or relation format) so stale cached schemas regenerate.
+ */
+export const SCHEMA_GENERATOR_VERSION = '2.0-relations-v2';
+
+export interface AuthAdapterConfig {
+	provider?: 'pg' | 'mysql' | 'sqlite';
+	camelCase?: boolean;
+	usePlural?: boolean;
+}
 
 interface SchemaMetadata {
 	configHash: string;
@@ -16,11 +29,15 @@ interface SchemaMetadata {
 /**
  * Hash auth configuration for change detection using SHA-256
  * @param config - Better Auth configuration object
+ * @param adapterConfig - Adapter options that affect generated schema output
  * @returns SHA-256 hash of relevant config
  */
-export function hashAuthConfig(config: any): string {
+export function hashAuthConfig(config: any, adapterConfig?: AuthAdapterConfig): string {
 	const relevantConfig = {
-		database: config.database?.type,
+		generatorVersion: SCHEMA_GENERATOR_VERSION,
+		database: adapterConfig?.provider ?? config.database?.type,
+		camelCase: adapterConfig?.camelCase ?? config.camelCase ?? true,
+		usePlural: adapterConfig?.usePlural ?? config.usePlural ?? false,
 		plugins: config.plugins?.map((p: any) => ({
 			id: p.id || p.name || p.$id,
 			// Include plugin config that affects schema
@@ -35,7 +52,7 @@ export function hashAuthConfig(config: any): string {
 }
 
 /**
- * Check if schema needs regeneration based on config changes
+ * Check if schema needs regeneration based on config changes or generator version
  */
 export function shouldRegenerateSchema(projectRoot: string, configHash: string): boolean {
 	const metadataPath = resolve(projectRoot, '.omni/auth-schema.meta.json');
@@ -44,7 +61,7 @@ export function shouldRegenerateSchema(projectRoot: string, configHash: string):
 
 	try {
 		const metadata: SchemaMetadata = JSON.parse(read(metadataPath));
-		return metadata.configHash !== configHash;
+		return metadata.configHash !== configHash || metadata.version !== SCHEMA_GENERATOR_VERSION;
 	} catch {
 		return true;
 	}
@@ -57,7 +74,7 @@ export function saveMetadata(projectRoot: string, configHash: string): void {
 	const metadata: SchemaMetadata = {
 		configHash,
 		generatedAt: Date.now(),
-		version: '1.0'
+		version: SCHEMA_GENERATOR_VERSION
 	};
 
 	const metadataPath = resolve(projectRoot, '.omni/auth-schema.meta.json');
@@ -72,14 +89,16 @@ export function saveMetadata(projectRoot: string, configHash: string): void {
  * @param projectRoot - Project root directory
  * @param config - Better Auth configuration
  * @param isDev - Whether in development mode
+ * @param adapterConfig - Adapter options that affect schema generation
  * @returns Schema object for Drizzle adapter
  */
 export async function getAuthSchema(
 	projectRoot: string,
 	config: any,
-	isDev: boolean
+	isDev: boolean,
+	adapterConfig?: AuthAdapterConfig
 ): Promise<any> {
-	const hash = hashAuthConfig(config);
+	const hash = hashAuthConfig(config, adapterConfig);
 	// Production: use direct generation (no caching needed - recreated on each start)
 	if (!isDev) return getAuthTables(config);
 
@@ -107,7 +126,8 @@ export async function getAuthSchema(
 }
 
 /**
- * Generate Drizzle schema from Better Auth configuration using `auth/api`.
+ * Generate Drizzle schema from Better Auth configuration using
+ * `@better-auth/drizzle-adapter/relations-v2`.
  *
  * @param projectRoot - Project root directory
  * @param outputPath - Where to write schema file
@@ -135,6 +155,7 @@ export async function generateAuthSchema(
 		// Dynamically import the auth config
 		const configModule = await import(pathToFileURL(authConfigPath).href + `?t=${Date.now()}`); // Add timestamp query parameter for cache-busting
 		const authOptions = configModule.default;
+		const adapterConfig: AuthAdapterConfig | undefined = configModule.adapterConfig;
 
 		if (!authOptions) {
 			throw new Error('Invalid auth config - no default export');
@@ -143,7 +164,7 @@ export async function generateAuthSchema(
 		// Check if schema file exists
 		const schemaExists = existsSync(outputPath);
 
-		const hash = hashAuthConfig(authOptions);
+		const hash = hashAuthConfig(authOptions, adapterConfig);
 		// Check if regeneration needed (always regenerate if file doesn't exist)
 		if (!forceRegenerate && schemaExists && !shouldRegenerateSchema(projectRoot, hash)) {
 			if (verbose) console.log('   ✅ Schema up to date (no config changes)');
@@ -152,7 +173,7 @@ export async function generateAuthSchema(
 
 		// Generate Drizzle schema from Better Auth config
 		if (verbose) console.log('   🔨 Generating schema from config...');
-		const schemaCode = await generateDrizzleSchemaCode(authOptions, outputPath);
+		const schemaCode = await generateDrizzleSchemaCode(authOptions, outputPath, adapterConfig);
 
 		// Write to output file
 		write_if_changed(outputPath, schemaCode);
@@ -171,41 +192,129 @@ export async function generateAuthSchema(
 }
 
 /**
- * Generate complete Drizzle schema code from Better Auth options via `auth/api`,
- * rewriting `drizzle-orm` imports to the Omni re-export for the active dialect.
+ * Normalize legacy Omni bigint field shapes (`{ type: 'number', fieldConfig: { mode: 'bigint' } }`)
+ * to Better Auth's `{ bigint: true }` flag without mutating the caller's config.
  */
-async function generateDrizzleSchemaCode(authOptions: any, outputPath: string): Promise<string> {
-	const databaseType = authOptions.database?.type || 'pg';
-	const result = await generateDrizzleSchema({
-		options: authOptions,
-		adapter: {
-			id: 'drizzle',
-			options: { provider: databaseType, camelCase: true }
-		} as any,
-		file: outputPath
-	});
+function normalizeFieldMap(fields: Record<string, any>): Record<string, any> | null {
+	let changed = false;
+	const next: Record<string, any> = {};
 
-	if (!result.code) {
-		throw new Error('auth/api did not return Drizzle schema code');
+	for (const [name, field] of Object.entries(fields)) {
+		if (
+			field &&
+			typeof field === 'object' &&
+			field.type === 'number' &&
+			field.fieldConfig?.mode === 'bigint' &&
+			field.bigint !== true
+		) {
+			next[name] = { ...field, bigint: true };
+			changed = true;
+		} else {
+			next[name] = field;
+		}
 	}
 
-	// drizzle-orm 1.0.0-rc.x no longer exports `relations()`; Omni does not consume the
-	// Drizzle relation exports from this file (AuthSchemaSync / buildAuthRegistry ignore them).
-	const code = result.code
-		.replace(
-			/import\s*\{([^}]*)\}\s*from\s*["']drizzle-orm["'];?\n?/g,
-			(_match, specifiers: string) => {
-				const kept = specifiers
-					.split(',')
-					.map((s) => s.trim())
-					.filter((s) => s && s !== 'relations');
-				return kept.length ? `import { ${kept.join(', ')} } from "drizzle-orm";\n` : '';
-			}
-		)
-		.replace(/^export const \w+Relations = relations\([\s\S]*?^\}\)\);\n\n?/gm, '');
+	return changed ? next : null;
+}
 
+/** @internal Exported for unit-testing only. */
+export function normalizeBigintFields(authOptions: any): any {
+	if (!authOptions || typeof authOptions !== 'object') return authOptions;
+
+	let result = authOptions;
+
+	if (authOptions.user?.additionalFields && typeof authOptions.user.additionalFields === 'object') {
+		const normalized = normalizeFieldMap(authOptions.user.additionalFields);
+		if (normalized) {
+			result = {
+				...result,
+				user: {
+					...authOptions.user,
+					additionalFields: normalized
+				}
+			};
+		}
+	}
+
+	if (Array.isArray(authOptions.plugins)) {
+		let pluginsChanged = false;
+		const nextPlugins = authOptions.plugins.map((plugin: any) => {
+			if (!plugin?.schema || typeof plugin.schema !== 'object') return plugin;
+			let schemaChanged = false;
+			const nextSchema: Record<string, any> = {};
+
+			for (const [tableName, tableDef] of Object.entries(plugin.schema as Record<string, any>)) {
+				if (tableDef?.fields && typeof tableDef.fields === 'object') {
+					const normalized = normalizeFieldMap(tableDef.fields);
+					if (normalized) {
+						nextSchema[tableName] = { ...tableDef, fields: normalized };
+						schemaChanged = true;
+						continue;
+					}
+				}
+				nextSchema[tableName] = tableDef;
+			}
+
+			if (!schemaChanged) return plugin;
+			pluginsChanged = true;
+			return { ...plugin, schema: nextSchema };
+		});
+
+		if (pluginsChanged) {
+			result = { ...result, plugins: nextPlugins };
+		}
+	}
+
+	return result;
+}
+
+/**
+ * Rewrite `drizzle-orm` and `drizzle-orm/<dialect>-core` imports to the Omni
+ * re-export for the active dialect, preserving `defineRelationsPart` and all
+ * generated relations intact.
+ */
+function rewriteDrizzleImports(code: string, databaseType: 'pg' | 'mysql' | 'sqlite'): string {
 	return code.replace(
 		/from\s+["']drizzle-orm(?:\/[a-z]+-core)?["']/g,
 		`from "omni-svelte/drizzle/${databaseType}"`
 	);
+}
+
+/**
+ * Generate complete Drizzle schema code (including Drizzle Relations v2
+ * `defineRelationsPart` exports) via `@better-auth/drizzle-adapter/relations-v2`.
+ *
+ * @internal Exported for unit-testing only.
+ */
+export async function generateDrizzleSchemaCode(
+	authOptions: any,
+	outputPath: string,
+	adapterConfig?: AuthAdapterConfig
+): Promise<string> {
+	const databaseType: 'pg' | 'mysql' | 'sqlite' =
+		adapterConfig?.provider ?? authOptions.database?.type ?? 'pg';
+	const camelCase = adapterConfig?.camelCase ?? authOptions.camelCase ?? true;
+	const usePlural = adapterConfig?.usePlural ?? authOptions.usePlural ?? false;
+
+	const normalizedOptions = normalizeBigintFields(authOptions);
+	const adapter = drizzleAdapter(
+		{},
+		{
+			provider: databaseType,
+			camelCase,
+			usePlural
+		}
+	)(normalizedOptions);
+
+	if (typeof adapter.createSchema !== 'function') {
+		throw new Error('@better-auth/drizzle-adapter/relations-v2 did not expose createSchema()');
+	}
+
+	const result = await (adapter.createSchema as any)({ file: outputPath });
+
+	if (!result?.code) {
+		throw new Error('@better-auth/drizzle-adapter/relations-v2 did not return Drizzle schema code');
+	}
+
+	return rewriteDrizzleImports(result.code, databaseType);
 }

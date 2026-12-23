@@ -37,7 +37,7 @@ describe('generated Better Auth client plugins', () => {
 	});
 
 	it('does not emit genericOAuthClient (removed in better-auth 1.7)', () => {
-		const code = buildClientConfigCode({ plugins: { genericOAuth: true } });
+		const code = buildClientConfigCode({ plugins: { genericOAuth: { config: [] } } });
 		expect(code).not.toContain('genericOAuthClient');
 		expect(code).not.toContain('plugins:');
 	});

@@ -26,7 +26,11 @@ export async function handleDoctorCommand(options: DoctorCommandOptions): Promis
 
 	// ── Node.js version ────────────────────────────────────────────────────
 	const nodeVersion = process.version;
-	const nodeOk = parseInt(nodeVersion.slice(1).split('.')[0]) >= 22;
+	const [nodeMajor, nodeMinor] = nodeVersion
+		.slice(1)
+		.split('.')
+		.map((part) => parseInt(part, 10));
+	const nodeOk = nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 12);
 
 	// ── File checks ────────────────────────────────────────────────────────
 	const checks: Check[] = [
@@ -56,9 +60,9 @@ export async function handleDoctorCommand(options: DoctorCommandOptions): Promis
 			hint: 'Optional — .omni directory not present.'
 		},
 		{
-			label: `Node.js >= 22 (${nodeVersion})`,
+			label: `Node.js >= 22.12 (${nodeVersion})`,
 			ok: nodeOk,
-			hint: `Node.js 22+ is required. You are running ${nodeVersion}.`
+			hint: `Node.js 22.12+ is required. You are running ${nodeVersion}.`
 		}
 	];
 

@@ -127,12 +127,7 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 			// Introspect Better Auth schema and build AuthRegistry if .omni/auth-schema.ts exists
 			const authSchemaFile = join(config.root, '.omni/auth-schema.ts');
 			if (existsSync(authSchemaFile)) {
-				const schemaDialect = omniConfig.schema?.generation?.drizzle?.dialect ?? 'postgresql';
-				const dialect = schemaDialect.startsWith('mysql')
-					? 'mysql'
-					: schemaDialect.startsWith('sqlite')
-						? 'sqlite'
-						: 'pg';
+				const dialect = resolveAuthDialect(omniConfig);
 
 				await buildAuthRegistry({
 					root: config.root,
@@ -531,12 +526,21 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 	}
 });
 
+function resolveAuthDialect(omniConfig: OmniConfig): 'pg' | 'mysql' | 'sqlite' {
+	const schemaDialect = omniConfig.schema?.generation?.drizzle?.dialect ?? 'postgresql';
+	if (schemaDialect.startsWith('mysql')) return 'mysql';
+	if (schemaDialect.startsWith('sqlite')) return 'sqlite';
+	return 'pg';
+}
+
 const plugin_auth_codegen = (omniConfig: OmniConfig): Plugin => ({
 	name: 'vite-plugin-omni-auth-codegen',
 	async configResolved(resolvedConfig) {
 		// Generate Better Auth config internally
 
-		if (omniConfig?.auth) await generateAuthConfig(omniConfig.auth);
+		if (omniConfig?.auth) {
+			await generateAuthConfig(omniConfig.auth, { provider: resolveAuthDialect(omniConfig) });
+		}
 	},
 	configureServer(server) {
 		//watch for config changes
@@ -544,7 +548,9 @@ const plugin_auth_codegen = (omniConfig: OmniConfig): Plugin => ({
 
 		server.watcher.on('change', async (file) => {
 			if (file.endsWith('svelte.config.js')) {
-				if (omniConfig?.auth) await generateAuthConfig(omniConfig.auth);
+				if (omniConfig?.auth) {
+					await generateAuthConfig(omniConfig.auth, { provider: resolveAuthDialect(omniConfig) });
+				}
 			}
 		});
 	}

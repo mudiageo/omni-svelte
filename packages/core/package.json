@@ -182,6 +182,8 @@
 		"vite-plus": "catalog:"
 	},
 	"dependencies": {
+		"@better-auth/api-key": "^1.7.31",
+		"@better-auth/drizzle-adapter": "^1.7.31",
 		"@clack/prompts": "^1.5.0",
 		"@sveltejs/sv-utils": "^1.0.2",
 		"auth": "^1.7.31",
