@@ -19,6 +19,7 @@ catalog:
 overrides:
   vite@*: 'catalog:'
   vitest@*: 'catalog:'
+  '@vercel/nft@*': '^1.11.23'
 peerDependencyRules:
   allowAny:
     - vite
