@@ -69,6 +69,8 @@ Transform SvelteKit into a powerhouse with enterprise-grade features out of the 
 
 ## Installation
 
+> **Node.js >= 22.12 is required** for auth schema generation (provided by `auth/api`).
+
 ### New project
 
 ```bash

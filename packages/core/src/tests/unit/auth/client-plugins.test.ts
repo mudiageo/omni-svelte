@@ -35,4 +35,10 @@ describe('generated Better Auth client plugins', () => {
 		expect(code).toContain('plugins: [twoFactorClient(), usernameClient(), adminClient()]');
 		expect(code).not.toContain('bearerClient');
 	});
+
+	it('does not emit genericOAuthClient (removed in better-auth 1.7)', () => {
+		const code = buildClientConfigCode({ plugins: { genericOAuth: true } });
+		expect(code).not.toContain('genericOAuthClient');
+		expect(code).not.toContain('plugins:');
+	});
 });

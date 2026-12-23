@@ -476,7 +476,6 @@ const CLIENT_PLUGINS: Record<string, string> = {
 	phoneNumber: 'phoneNumberClient',
 	magicLink: 'magicLinkClient',
 	emailOTP: 'emailOTPClient',
-	genericOAuth: 'genericOAuthClient',
 	oneTap: 'oneTapClient',
 	admin: 'adminClient',
 	organization: 'organizationClient',
