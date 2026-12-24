@@ -5,16 +5,21 @@
 		"closed-auth",
 		"db-sdk-exit-guard",
 		"drizzle-cli-sdk",
+		"fix-api-key-plugin-import",
 		"fix-auth-client-plugins",
 		"fix-auth-reset-password-callback",
 		"fix-cli-esbuild-allow-builds",
 		"fix-cli-init-preserve-scaffold",
 		"fix-db-env-and-output",
+		"fix-generic-oauth-client-plugin",
 		"fix-package-import-interpolation",
 		"fix-ts-user-hooks-virtual-id",
 		"pkg-pr-new-previews",
 		"restore-db-sdk-output",
 		"schema-partial-indexes",
-		"schema-primitives"
+		"schema-primitives",
+		"update-glob",
+		"upgrade-better-auth-1-7",
+		"use-auth-api-schema-generator"
 	]
 }
