@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, copyFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, copyFile, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { beforeEach, describe, it, expect } from 'vite-plus/test';
@@ -161,6 +161,43 @@ describe('buildAuthRegistry', () => {
 			loadModule: mockLoader
 		});
 		expect(a.schemas.has('user')).toBe(true);
+	});
+
+	it('loads generated omni-svelte/drizzle imports without built dist output', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'omni-auth-'));
+		const omniDir = join(root, '.omni');
+		await mkdir(omniDir);
+		const schemaPath = join(omniDir, 'auth-schema.ts');
+		await writeFile(
+			schemaPath,
+			`import { defineRelationsPart } from "omni-svelte/drizzle/pg";
+import { pgTable, text } from "omni-svelte/drizzle/pg";
+export const user = pgTable("user", {
+  id: text("id").primaryKey(),
+  emailVerified: text("email_verified"),
+});
+export const twoFactor = pgTable("two_factor", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id),
+});
+export const authRelations = defineRelationsPart({ user, twoFactor }, () => ({}));
+`
+		);
+
+		try {
+			const registry = await buildAuthRegistry({ root, dialect: 'pg', usePlural: false });
+			expect([...registry.schemas.keys()].sort()).toEqual(['two_factor', 'user']);
+			expect(
+				registry.schemas.get('user')!.columns.find((c) => c.name === 'email_verified')?.property
+			).toBe('emailVerified');
+			expect((await readdir(omniDir)).sort()).toEqual([
+				'auth-registry.d.ts',
+				'auth-schema.ts',
+				'schema.d.ts'
+			]);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
 	});
 
 	it('throws AUTH002 when the file is missing', async () => {

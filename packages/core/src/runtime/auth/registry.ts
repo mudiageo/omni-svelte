@@ -5,9 +5,12 @@ import { SQLiteTable, getTableConfig as sqliteConfig } from 'drizzle-orm/sqlite-
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { unlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { read, write_if_changed, write_if_changed_atomic } from '../../utils/filesystem.js';
+import ts from 'typescript';
+import { read, write_if_changed_atomic } from '../../utils/filesystem.js';
 import { AuthDiagnostic } from './diagnostics.js';
 import {
 	getVirtualRelationRegistry,
@@ -268,6 +271,68 @@ export function getAuthRegistry(): AuthRegistry | null {
 	return cached;
 }
 
+const OMNI_DRIZZLE_IMPORT = /from\s+["']omni-svelte\/drizzle\/(pg|mysql|sqlite)["']/g;
+
+/**
+ * Loads `.omni/auth-schema.ts` for introspection.
+ *
+ * Generated auth schemas import `omni-svelte/drizzle/<dialect>`, which resolves
+ * via package self-reference to `dist/drizzle/<dialect>.js`. That build output
+ * does not exist while OmniSvelte builds itself (`vp build` runs before
+ * `prepack`), so a native import would fail with ERR_MODULE_NOT_FOUND.
+ *
+ * When those imports are present, rewrite them to temporary shims that
+ * re-export `drizzle-orm` and `drizzle-orm/<dialect>-core` resolved from this
+ * module. This guarantees the same Drizzle instance (and table brand symbols)
+ * as `introspectAuthModule` without requiring `dist/` to exist, and preserves
+ * `omni-svelte/drizzle/*` version pinning in consumer-generated schemas.
+ */
+export async function loadAuthSchemaModule(file: string): Promise<Record<string, unknown>> {
+	const source = read(file);
+	const dialects = new Set<string>();
+	for (const match of source.matchAll(OMNI_DRIZZLE_IMPORT)) dialects.add(match[1]);
+
+	if (dialects.size === 0) {
+		return (await import(pathToFileURL(file).href + `?t=${Date.now()}`)) as Record<string, unknown>;
+	}
+
+	const require = createRequire(import.meta.url);
+	const suffix = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+	const tempPaths: string[] = [];
+	let rewritten = source;
+
+	for (const dialect of dialects) {
+		const rootUrl = pathToFileURL(require.resolve('drizzle-orm')).href;
+		const coreUrl = pathToFileURL(require.resolve(`drizzle-orm/${dialect}-core`)).href;
+		const shimPath = join(dirname(file), `.omni-drizzle-${dialect}-${suffix}.mjs`);
+		await writeFile(
+			shimPath,
+			`export * from ${JSON.stringify(rootUrl)};\nexport * from ${JSON.stringify(coreUrl)};\n`
+		);
+		tempPaths.push(shimPath);
+		rewritten = rewritten.replace(
+			new RegExp(`from\\s+["']omni-svelte\\/drizzle\\/${dialect}["']`, 'g'),
+			`from ${JSON.stringify(pathToFileURL(shimPath).href)}`
+		);
+	}
+
+	const { outputText } = ts.transpileModule(rewritten, {
+		compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
+	});
+	const tempPath = join(dirname(file), `.omni-auth-schema-introspect-${suffix}.mjs`);
+	await writeFile(tempPath, outputText);
+	tempPaths.push(tempPath);
+
+	try {
+		return (await import(pathToFileURL(tempPath).href + `?t=${Date.now()}`)) as Record<
+			string,
+			unknown
+		>;
+	} finally {
+		await Promise.all(tempPaths.map((p) => unlink(p).catch(() => {})));
+	}
+}
+
 /**
  * Reads `.omni/auth-schema.ts`, introspects every exported Drizzle table,
  * writes `.omni/schema.d.ts` and `.omni/auth-registry.d.ts`, and returns the `AuthRegistry`.
@@ -302,9 +367,7 @@ export async function buildAuthRegistry(opts: BuildRegistryOptions): Promise<Aut
 	]);
 	if (cached && cachedKey === cacheKey) return cached;
 
-	const mod = opts.loadModule
-		? await opts.loadModule(file)
-		: ((await import(pathToFileURL(file).href + `?t=${Date.now()}`)) as Record<string, unknown>);
+	const mod = opts.loadModule ? await opts.loadModule(file) : await loadAuthSchemaModule(file);
 
 	const registry: AuthRegistry = {
 		dialect: opts.dialect,
