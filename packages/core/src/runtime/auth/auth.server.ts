@@ -18,7 +18,8 @@ const db = new Proxy({} as ReturnType<typeof getDatabase>, {
 const isDev = process.env.NODE_ENV !== 'production';
 const projectRoot = process.cwd();
 
-// Get auth schema (hybrid approach: files in dev, direct in prod)
+// Always pass the generated Drizzle schema module to the adapter: Better Auth
+// 1.7.3+ validates `config.schema` against Drizzle Table instances in production too.
 const schema = await getAuthSchema(projectRoot, generatedConfig, isDev, adapterConfig);
 // Validate schema in development
 if (isDev) {

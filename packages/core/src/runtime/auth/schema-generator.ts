@@ -4,8 +4,8 @@ import { pathToFileURL } from 'url';
 import { mkdirp, write_if_changed, read } from '../../utils/filesystem.js';
 import { runtime_directory } from '../../utils/index.js';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2';
-import { getAuthTables } from 'better-auth/db';
 import crypto from 'crypto';
+import { loadAuthSchemaModule } from './registry.js';
 
 /**
  * Producer version recorded in `.omni/auth-schema.meta.json` and hashed into
@@ -82,15 +82,20 @@ export function saveMetadata(projectRoot: string, configHash: string): void {
 }
 
 /**
- * Get auth schema with hybrid approach:
- * - Development: Generate files for IDE autocomplete and inspection
- * - Production: Use direct getAuthTables for performance
+ * Get the generated Drizzle auth schema module for the Drizzle adapter.
+ *
+ * Better Auth 1.7.3+ enables `advanced.database.validateSchema` by default in
+ * every environment. Its Drizzle adapter checks `config.schema` for Drizzle
+ * `Table` instances, so production cannot pass `getAuthTables(config)` (plain
+ * Better Auth table descriptors) — doing so reports every table as missing and
+ * rejects auth requests. Both development and production therefore load the
+ * generated `.omni/auth-schema.ts` Drizzle module.
  *
  * @param projectRoot - Project root directory
  * @param config - Better Auth configuration
- * @param isDev - Whether in development mode
+ * @param isDev - Whether in development mode (controls verbose regeneration logs)
  * @param adapterConfig - Adapter options that affect schema generation
- * @returns Schema object for Drizzle adapter
+ * @returns Drizzle schema module for the Drizzle adapter
  */
 export async function getAuthSchema(
 	projectRoot: string,
@@ -99,10 +104,6 @@ export async function getAuthSchema(
 	adapterConfig?: AuthAdapterConfig
 ): Promise<any> {
 	const hash = hashAuthConfig(config, adapterConfig);
-	// Production: use direct generation (no caching needed - recreated on each start)
-	if (!isDev) return getAuthTables(config);
-
-	// Development: generate files for IDE
 	const authSchemaPath = resolve(projectRoot, '.omni/auth-schema.ts');
 
 	// Check if file exists or if regeneration is needed
@@ -110,19 +111,12 @@ export async function getAuthSchema(
 	const shouldRegenerate = !schemaExists || shouldRegenerateSchema(projectRoot, hash);
 
 	if (shouldRegenerate) {
-		console.log('🔧 Regenerating auth schema (config changed)...');
-		await generateAuthSchema(projectRoot, authSchemaPath, true);
+		if (isDev) console.log('🔧 Regenerating auth schema (config changed)...');
+		await generateAuthSchema(projectRoot, authSchemaPath, isDev);
 		saveMetadata(projectRoot, hash);
 	}
 
-	try {
-		const authModule = await import(pathToFileURL(authSchemaPath).href);
-		return authModule;
-	} catch (error) {
-		console.warn('⚠️  Failed to load auth schema file, falling back to direct generation:', error);
-		// Fallback to direct generation if file load fails
-		return getAuthTables(config);
-	}
+	return loadAuthSchemaModule(authSchemaPath);
 }
 
 /**

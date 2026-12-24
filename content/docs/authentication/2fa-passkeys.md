@@ -28,31 +28,42 @@ Enabling `twoFactor` on the server automatically generates the matching `twoFact
 ```ts
 import { authClient } from '$auth/client';
 
-// 1. Enable 2FA for the current user — returns TOTP secret and QR code URI
-const { totpURI, backupCodes } = await authClient.twoFactor.enable({
+// 1. Enable 2FA for the current user
+const result = await authClient.twoFactor.enable({
 	password: 'current-password'
 });
 
-// 2. Display QR code (use a library like qrcode)
-// 3. User scans with authenticator app
-
-// 4. Verify TOTP code to confirm setup
-await authClient.twoFactor.verifyTotp({ code: '123456' });
+if (result.data?.method === 'totp') {
+	// TOTP setup: display the QR code from totpURI and show backupCodes once
+	const { totpURI, backupCodes } = result.data;
+	// 2. Verify TOTP code to confirm setup
+	await authClient.twoFactor.verifyTotp({ code: '123456' });
+} else if (result.data?.method === 'otp') {
+	// Email/SMS OTP is enabled immediately; no QR code or backup codes
+}
 ```
+
+Pass `method: 'otp'` to `enable()` to use email/SMS codes instead of an authenticator app. `totpURI` and `backupCodes` are only present when `method === 'totp'`.
 
 ### Sign in with 2FA
 
-When 2FA is enabled, sign-in returns a `twoFactorRedirect` status:
+When 2FA is enabled, sign-in returns a `twoFactorRedirect` status with the available `twoFactorMethods` (`'totp'` and/or `'otp'`):
 
 ```ts
 const { data, error } = await authClient.signIn.email({ email, password });
 
 if (data?.twoFactorRedirect) {
-	// Prompt for TOTP code
+	// Choose the verification step based on data.twoFactorMethods
 	await authClient.twoFactor.verifyTotp({ code: userEnteredCode });
 	// Now fully signed in
 }
 ```
+
+Too many failed verification attempts temporarily lock the account and return `429 ACCOUNT_TEMPORARILY_LOCKED`.
+
+### Upgrading existing databases
+
+Existing apps enabling 2FA should apply a database migration (for example `pnpm db:push`) so the `verified`, `failedVerificationCount`, and `lockedUntil` columns exist on the `twoFactor` table.
 
 ### Backup codes
 

@@ -91,6 +91,14 @@ export interface AuthConfig {
 			enabled?: boolean;
 		};
 		defaultCookieAttributes?: Record<string, any>;
+		/** Trust `x-forwarded-host` / `x-forwarded-proto` when inferring baseURL (Better Auth 1.7+). */
+		trustedProxyHeaders?: boolean;
+		database?: {
+			/** Enable adapter-level join queries (Better Auth 1.7+). */
+			joins?: boolean;
+			/** Runtime schema validation; defaults to true in all environments (Better Auth 1.7.3+). */
+			validateSchema?: boolean;
+		};
 	};
 
 	// Migrations
