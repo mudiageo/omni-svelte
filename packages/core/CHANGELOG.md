@@ -1,5 +1,21 @@
 # omni-svelte
 
+## 0.4.0-next.6
+
+### Minor Changes
+
+- feat: upgrade better-auth to 1.7.31 ([#127](https://github.com/mudiageo/omni-svelte/pull/127))
+
+- feat: generate auth Drizzle schemas with `@better-auth/drizzle-adapter/relations-v2` (keeping `defineRelationsPart` relations) and add `auth.camelCase` option (default `true`) ([#127](https://github.com/mudiageo/omni-svelte/pull/127))
+
+### Patch Changes
+
+- fix: import apiKey plugin from `@better-auth/api-key` for better-auth 1.7 ([#127](https://github.com/mudiageo/omni-svelte/pull/127))
+
+- fix: omit genericOAuthClient from generated client config for better-auth 1.7 ([#127](https://github.com/mudiageo/omni-svelte/pull/127))
+
+- fix: update glob to 15.x and refresh the Vercel file-tracing dependency so installs no longer emit glob deprecation warnings ([#125](https://github.com/mudiageo/omni-svelte/pull/125))
+
 ## 0.4.0-next.5
 
 ### Patch Changes
