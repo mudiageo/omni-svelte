@@ -28,7 +28,7 @@ Enabling `twoFactor` on the server automatically generates the matching `twoFact
 ```ts
 import { authClient } from '$auth/client';
 
-// 1. Enable 2FA for the current user (Better Auth 1.7+ returns a discriminated result)
+// 1. Enable 2FA for the current user
 const result = await authClient.twoFactor.enable({
 	password: 'current-password'
 });
@@ -63,7 +63,7 @@ Too many failed verification attempts temporarily lock the account and return `4
 
 ### Upgrading existing databases
 
-Better Auth 1.6.2+ and 1.6.22+ added `verified`, `failedVerificationCount`, and `lockedUntil` to the `twoFactor` table. Existing apps should generate and apply a database migration (for example via `npx auth@latest generate` or `drizzle-kit push`) so these columns exist; Better Auth's runtime schema validation rejects requests when tables or columns are missing.
+Existing apps enabling 2FA should apply a database migration (for example `pnpm db:push`) so the `verified`, `failedVerificationCount`, and `lockedUntil` columns exist on the `twoFactor` table.
 
 ### Backup codes
 
