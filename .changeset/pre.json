@@ -7,6 +7,7 @@
 		"drizzle-cli-sdk",
 		"fix-api-key-plugin-import",
 		"fix-auth-client-plugins",
+		"fix-auth-prod-drizzle-schema",
 		"fix-auth-reset-password-callback",
 		"fix-cli-esbuild-allow-builds",
 		"fix-cli-init-preserve-scaffold",
