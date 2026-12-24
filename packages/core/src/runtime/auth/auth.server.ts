@@ -1,7 +1,7 @@
 import { betterAuth } from 'better-auth';
-import generatedConfig from './__generated__/config.js';
+import generatedConfig, { adapterConfig } from './__generated__/config.js';
 import { getRequestEvent } from '$app/server';
-import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2';
 import { getDatabase } from '../../database/index.js';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { redirect, type RequestEvent } from '@sveltejs/kit';
@@ -19,7 +19,7 @@ const isDev = process.env.NODE_ENV !== 'production';
 const projectRoot = process.cwd();
 
 // Get auth schema (hybrid approach: files in dev, direct in prod)
-const schema = await getAuthSchema(projectRoot, generatedConfig, isDev);
+const schema = await getAuthSchema(projectRoot, generatedConfig, isDev, adapterConfig);
 // Validate schema in development
 if (isDev) {
 	const validation = validateAuthSchema(schema, generatedConfig);
@@ -35,7 +35,9 @@ if (isDev) {
 export const auth = betterAuth({
 	...generatedConfig,
 	database: drizzleAdapter(db, {
-		provider: 'pg',
+		provider: adapterConfig?.provider ?? 'pg',
+		camelCase: adapterConfig?.camelCase ?? true,
+		usePlural: adapterConfig?.usePlural ?? false,
 		schema
 	}),
 	plugins: [...(generatedConfig.plugins || []), sveltekitCookies(getRequestEvent)]

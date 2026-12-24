@@ -80,18 +80,20 @@ omniSvelte({
 
 Configures [Better-Auth](https://better-auth.com).
 
-| Option                     | Type      | Default                 | Description                          |
-| -------------------------- | --------- | ----------------------- | ------------------------------------ |
-| `enabled`                  | `boolean` | `false`                 | Enable auth integration              |
-| `secret`                   | `string`  | —                       | Secret key for signing sessions      |
-| `baseURL`                  | `string`  | `http://localhost:5173` | Public URL of your app               |
-| `basePath`                 | `string`  | `/api/auth`             | Auth API route prefix                |
-| `emailAndPassword.enabled` | `boolean` | `true`                  | Enable email + password auth         |
-| `session.expiresIn`        | `number`  | `604800`                | Session lifetime in seconds (7 days) |
-| `plugins.username`         | `boolean` | `false`                 | Enable username plugin               |
-| `plugins.magicLink`        | `boolean` | `false`                 | Enable magic link plugin             |
-| `plugins.twoFactor`        | `boolean` | `false`                 | Enable 2FA plugin                    |
-| `plugins.passkey`          | `boolean` | `false`                 | Enable passkey plugin                |
+| Option                     | Type      | Default                 | Description                                                 |
+| -------------------------- | --------- | ----------------------- | ----------------------------------------------------------- |
+| `enabled`                  | `boolean` | `false`                 | Enable auth integration                                     |
+| `secret`                   | `string`  | —                       | Secret key for signing sessions                             |
+| `baseURL`                  | `string`  | `http://localhost:5173` | Public URL of your app                                      |
+| `basePath`                 | `string`  | `/api/auth`             | Auth API route prefix                                       |
+| `usePlural`                | `boolean` | `false`                 | Use plural table names (e.g. `users` instead of `user`)     |
+| `camelCase`                | `boolean` | `true`                  | Use camelCase table/column names (`false` emits snake_case) |
+| `emailAndPassword.enabled` | `boolean` | `true`                  | Enable email + password auth                                |
+| `session.expiresIn`        | `number`  | `604800`                | Session lifetime in seconds (7 days)                        |
+| `plugins.username`         | `boolean` | `false`                 | Enable username plugin                                      |
+| `plugins.magicLink`        | `boolean` | `false`                 | Enable magic link plugin                                    |
+| `plugins.twoFactor`        | `boolean` | `false`                 | Enable 2FA plugin                                           |
+| `plugins.passkey`          | `boolean` | `false`                 | Enable passkey plugin                                       |
 
 ```js
 omniSvelte({

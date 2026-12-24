@@ -69,6 +69,8 @@ Transform SvelteKit into a powerhouse with enterprise-grade features out of the 
 
 ## Installation
 
+> **Node.js >= 22.12 is required** for installation and the `auth` CLI/API package.
+
 ### New project
 
 ```bash

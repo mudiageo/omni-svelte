@@ -105,6 +105,16 @@ export interface AuthConfig {
 	usePlural?: boolean;
 
 	/**
+	 * Whether Better Auth Drizzle tables and columns use camelCase names
+	 * (e.g. `emailVerified`, `createdAt`) instead of snake_case
+	 * (e.g. `email_verified`, `created_at`).
+	 *
+	 * Defaults to `true` to preserve existing OmniSvelte auth schema names.
+	 * Note: a future framework-wide casing option may supply the default here.
+	 */
+	camelCase?: boolean;
+
+	/**
 	 * Custom overrides for auth code generation per auth table key.
 	 * Default: `{ model: 'readonly', factory: false }`.
 	 */
