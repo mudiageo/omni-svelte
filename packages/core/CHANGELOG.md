@@ -1,5 +1,11 @@
 # omni-svelte
 
+## 0.4.0-next.7
+
+### Patch Changes
+
+- fix: pass the generated Drizzle auth schema module to the adapter in production so runtime schema validation succeeds ([`3f5728d`](https://github.com/mudiageo/omni-svelte/commit/3f5728dc9b995a4afe4b68daa91cb07f0514b8ed))
+
 ## 0.4.0-next.6
 
 ### Minor Changes
