@@ -38,6 +38,20 @@ describe('Closed auth (PR 4)', () => {
 		expect(code).toContain("cookiePrefix: 'mc-admin'");
 	});
 
+	it('passes through Better Auth 1.7 advanced options', async () => {
+		const code = await generatedCode({
+			advanced: {
+				useSecureCookies: false,
+				trustedProxyHeaders: true,
+				database: { joins: true, validateSchema: false }
+			}
+		});
+		expect(code).toContain('useSecureCookies: false');
+		expect(code).toContain('trustedProxyHeaders: true');
+		expect(code).toContain('joins: true');
+		expect(code).toContain('validateSchema: false');
+	});
+
 	it('emits fire-and-forget Better Auth sendResetPassword with destructured user and url', async () => {
 		const code = await generatedCode({
 			emailAndPassword: { enabled: true, sendResetPasswordEmail: true }

@@ -5,11 +5,13 @@ import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
 import {
 	SCHEMA_GENERATOR_VERSION,
 	generateDrizzleSchemaCode,
+	getAuthSchema,
 	hashAuthConfig,
 	normalizeBigintFields,
 	saveMetadata,
 	shouldRegenerateSchema
 } from '../../../runtime/auth/schema-generator.js';
+import { is, Table } from 'drizzle-orm';
 import { generateAuthConfig } from '../../../runtime/auth/generator.js';
 import { runtime_directory } from '../../../utils/index.js';
 
@@ -149,6 +151,20 @@ describe('auth schema cache invalidation', () => {
 		const saved = JSON.parse(await readFile(join(tmpDir, '.omni/auth-schema.meta.json'), 'utf-8'));
 		expect(saved.version).toBe(SCHEMA_GENERATOR_VERSION);
 		expect(shouldRegenerateSchema(tmpDir, hash)).toBe(false);
+	});
+
+	it('returns Drizzle tables in production mode for Better Auth 1.7 schema validation', async () => {
+		const config = { emailAndPassword: { enabled: true }, plugins: [] };
+		const adapterConfig = { provider: 'pg' as const, camelCase: true, usePlural: false };
+		const code = await generateDrizzleSchemaCode(config, '.omni/auth-schema.ts', adapterConfig);
+		await writeFile(join(tmpDir, '.omni/auth-schema.ts'), code, 'utf-8');
+		saveMetadata(tmpDir, hashAuthConfig(config, adapterConfig));
+
+		const schema = await getAuthSchema(tmpDir, config, false, adapterConfig);
+
+		expect(is(schema.user, Table)).toBe(true);
+		expect(schema.user.emailVerified).toBeDefined();
+		expect(is(schema.session, Table)).toBe(true);
 	});
 });
 

@@ -364,7 +364,11 @@ export default config;
 	private generateAdvancedConfig(config?: AuthConfig['advanced']) {
 		const configLines: string[] = ['advanced: {'];
 
-		configLines.push(`  useSecureCookies: process.env.NODE_ENV === 'production',`);
+		if (config?.useSecureCookies !== undefined) {
+			configLines.push(`  useSecureCookies: ${config.useSecureCookies},`);
+		} else {
+			configLines.push(`  useSecureCookies: process.env.NODE_ENV === 'production',`);
+		}
 		configLines.push(`  cookiePrefix: '${config?.cookiePrefix || 'better-auth'}',`);
 
 		if (config?.generateId) {
@@ -381,6 +385,23 @@ export default config;
 			configLines.push(
 				`  defaultCookieAttributes: ${JSON.stringify(config.defaultCookieAttributes, null, 2)},`
 			);
+		}
+
+		if (config?.trustedProxyHeaders !== undefined) {
+			configLines.push(`  trustedProxyHeaders: ${config.trustedProxyHeaders},`);
+		}
+
+		if (config?.database) {
+			const databaseOptions: string[] = [];
+			if (config.database.joins !== undefined) {
+				databaseOptions.push(`    joins: ${config.database.joins},`);
+			}
+			if (config.database.validateSchema !== undefined) {
+				databaseOptions.push(`    validateSchema: ${config.database.validateSchema},`);
+			}
+			if (databaseOptions.length > 0) {
+				configLines.push(`  database: {\n${databaseOptions.join('\n')}\n  },`);
+			}
 		}
 
 		configLines.push('},');

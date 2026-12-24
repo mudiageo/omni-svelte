@@ -28,31 +28,42 @@ Enabling `twoFactor` on the server automatically generates the matching `twoFact
 ```ts
 import { authClient } from '$auth/client';
 
-// 1. Enable 2FA for the current user — returns TOTP secret and QR code URI
-const { totpURI, backupCodes } = await authClient.twoFactor.enable({
+// 1. Enable 2FA for the current user (Better Auth 1.7+ returns a discriminated result)
+const result = await authClient.twoFactor.enable({
 	password: 'current-password'
 });
 
-// 2. Display QR code (use a library like qrcode)
-// 3. User scans with authenticator app
-
-// 4. Verify TOTP code to confirm setup
-await authClient.twoFactor.verifyTotp({ code: '123456' });
+if (result.data?.method === 'totp') {
+	// TOTP setup: display the QR code from totpURI and show backupCodes once
+	const { totpURI, backupCodes } = result.data;
+	// 2. Verify TOTP code to confirm setup
+	await authClient.twoFactor.verifyTotp({ code: '123456' });
+} else if (result.data?.method === 'otp') {
+	// Email/SMS OTP is enabled immediately; no QR code or backup codes
+}
 ```
+
+Pass `method: 'otp'` to `enable()` to use email/SMS codes instead of an authenticator app. `totpURI` and `backupCodes` are only present when `method === 'totp'`.
 
 ### Sign in with 2FA
 
-When 2FA is enabled, sign-in returns a `twoFactorRedirect` status:
+When 2FA is enabled, sign-in returns a `twoFactorRedirect` status with the available `twoFactorMethods` (`'totp'` and/or `'otp'`):
 
 ```ts
 const { data, error } = await authClient.signIn.email({ email, password });
 
 if (data?.twoFactorRedirect) {
-	// Prompt for TOTP code
+	// Choose the verification step based on data.twoFactorMethods
 	await authClient.twoFactor.verifyTotp({ code: userEnteredCode });
 	// Now fully signed in
 }
 ```
+
+Too many failed verification attempts temporarily lock the account and return `429 ACCOUNT_TEMPORARILY_LOCKED`.
+
+### Upgrading existing databases
+
+Better Auth 1.6.2+ and 1.6.22+ added `verified`, `failedVerificationCount`, and `lockedUntil` to the `twoFactor` table. Existing apps should generate and apply a database migration (for example via `npx auth@latest generate` or `drizzle-kit push`) so these columns exist; Better Auth's runtime schema validation rejects requests when tables or columns are missing.
 
 ### Backup codes
 

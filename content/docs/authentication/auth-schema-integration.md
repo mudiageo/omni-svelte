@@ -103,6 +103,18 @@ export default defineConfig({
 
 This enables Drizzle Kit commands (`drizzle-kit push`, `drizzle-kit generate`, `drizzle-kit migrate`) to discover and migrate Better Auth tables alongside your application tables seamlessly.
 
+## Schema validation and the Better Auth CLI
+
+Better Auth 1.7.3+ enables runtime schema validation (`advanced.database.validateSchema`) in all environments, including production. OmniSvelte passes the generated Drizzle module to the adapter so validation can compare your tables and columns against the current Better Auth schema; when a column is missing, auth requests fail with a `SCHEMA_MISMATCH` error listing the changes needed.
+
+After upgrading Better Auth (for example to pick up `twoFactor.verified`, `failedVerificationCount`, or `lockedUntil`), apply a database migration and check the result with the standalone CLI:
+
+```bash
+npx auth@latest check schema
+```
+
+The `auth` CLI replaces the deprecated `@better-auth/cli` package and requires **Node.js >= 22.12**. In CI, non-interactive runs that require a prompt exit with code `2`; pass `--yes` (or run migrations explicitly) to avoid interactive prompts. Set `auth.advanced.database.validateSchema: false` only as a temporary escape hatch.
+
 ## Read-Only Auth Models
 
 OmniSvelte automatically generates typed read-only models for your Better Auth tables (such as `User`, `Session`, `Account`, and `Verification`) under your model directory (e.g. `src/lib/models/auth/` or `src/lib/db/models/auth/`).
