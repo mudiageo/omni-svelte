@@ -11,9 +11,10 @@ OmniSvelte reads the following environment variables. Copy `.env.example` to `.e
 
 ## Database
 
-| Variable       | Required | Description                                                        |
-| -------------- | -------- | ------------------------------------------------------------------ |
-| `DATABASE_URL` | ✅       | PostgreSQL connection string — `postgres://user:pass@host:5432/db` |
+| Variable              | Required | Description                                                                                                                                                                                  |
+| --------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`        | Optional | Connection string for Postgres (`postgres://...`), MySQL (`mysql://...`), or SQLite/libsql (`file:./dev.db`, `libsql://...`). Defaults to local SQLite (`file:./.omni/local.db`) when unset. |
+| `DATABASE_AUTH_TOKEN` | Optional | Auth token for remote `libsql://` (Turso) databases.                                                                                                                                         |
 
 ## Authentication
 

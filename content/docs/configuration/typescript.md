@@ -25,8 +25,9 @@ declare module '$validation' {
 	export * from '#lib/db/validation/index';
 }
 declare module '$db' {
-	import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-	export const db: PostgresJsDatabase;
+	// Matches your resolved dialect: LibSQLDatabase (default), PostgresJsDatabase, or MySql2Database
+	import type { LibSQLDatabase } from 'drizzle-orm/libsql';
+	export const db: LibSQLDatabase;
 }
 declare module '$auth/server' {
 	export const auth: import('better-auth').Auth;

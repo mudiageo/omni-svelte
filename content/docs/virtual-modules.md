@@ -67,10 +67,11 @@ const publishedPosts = await db.select().from(posts).where(eq(posts.published, t
 
 ```ts
 import { db } from '$db';
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
+import type { LibSQLDatabase } from 'drizzle-orm/libsql';
+// (or PostgresJsDatabase / MySql2Database depending on your resolved dialect)
 ```
 
-The `db` export is a fully typed `PostgresJsDatabase` instance. Use it when you need raw Drizzle queries beyond what the model API provides.
+The `db` export is typed to match your resolved database dialect (`LibSQLDatabase` for SQLite/libsql, `PostgresJsDatabase` for Postgres, or `MySql2Database` for MySQL). Use it when you need raw Drizzle queries beyond what the model API provides.
 
 ---
 

@@ -28,11 +28,11 @@ omniSvelte({
 
 ## `database`
 
-| Option           | Type             | Default | Description                          |
-| ---------------- | ---------------- | ------- | ------------------------------------ |
-| `enabled`        | `boolean`        | `false` | Enable the database integration      |
-| `connection.url` | `string`         | —       | PostgreSQL connection string         |
-| `schema`         | `string \| null` | `null`  | Path to a custom Drizzle schema file |
+| Option           | Type             | Default                 | Description                                                                     |
+| ---------------- | ---------------- | ----------------------- | ------------------------------------------------------------------------------- |
+| `enabled`        | `boolean`        | `false`                 | Enable the database integration                                                 |
+| `connection.url` | `string`         | `file:./.omni/local.db` | Database connection string (`postgres://`, `mysql://`, `file:`, or `libsql://`) |
+| `schema`         | `string \| null` | `null`                  | Path to a custom Drizzle schema file                                            |
 
 ```js
 omniSvelte({
