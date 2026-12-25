@@ -5,7 +5,7 @@ import type { Schema, FieldDefinition } from '../../schema/types.js';
 import * as ts from 'typescript';
 import { read, rimraf, mkdirp, write_if_changed } from '../../utils/filesystem.js';
 import { runtime_directory } from '../../utils/index.js';
-import { generateAuthSchema } from './schema-generator.js';
+import { generateAuthSchema, readAuthSchemaMetadata } from './schema-generator.js';
 import { canonicalKey } from '../../naming.js';
 
 type FieldType = 'string' | 'integer' | 'boolean' | 'timestamp' | 'date' | 'json';
@@ -122,7 +122,9 @@ export class AuthSchemaSync {
 		}
 	}
 
-	private async parseSchema(): Promise<Map<string, ParsedTable>> {
+	private async parseSchema(usePlural?: boolean): Promise<Map<string, ParsedTable>> {
+		const effectiveUsePlural =
+			usePlural ?? readAuthSchemaMetadata(this.projectRoot)?.naming?.usePlural ?? false;
 		const schemaContent = read(this.tempSchemaPath);
 		const tables = new Map<string, ParsedTable>();
 
@@ -155,7 +157,7 @@ export class AuthSchemaSync {
 						if (parsedTable) {
 							// Key by the canonical camelCase export name so SQL casing/plurality
 							// never leak into Omni schema names, AuthRegistry keys, or models.
-							tables.set(canonicalKey(varName || parsedTable.name, true), {
+							tables.set(canonicalKey(varName || parsedTable.name, effectiveUsePlural), {
 								...parsedTable,
 								varName
 							});

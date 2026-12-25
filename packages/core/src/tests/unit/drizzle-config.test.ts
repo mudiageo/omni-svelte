@@ -148,9 +148,9 @@ describe('buildDrizzleConfigContent', () => {
 		expect(content).toContain("schema: ['./src/lib/db/server/**/*.ts', './.omni/auth-schema.ts'],");
 	});
 
-	it('emits introspect casing matching the configured DB casing', () => {
+	it('emits introspect casing camel to keep pulled TS keys canonical camelCase', () => {
 		expect(buildDrizzleConfigContent('./schema.ts', './drizzle', 'postgresql')).toContain(
-			"introspect: { casing: 'preserve' }"
+			"introspect: { casing: 'camel' }"
 		);
 		expect(
 			buildDrizzleConfigContent(
@@ -161,9 +161,9 @@ describe('buildDrizzleConfigContent', () => {
 				true,
 				undefined,
 				undefined,
-				'camel'
+				'preserve'
 			)
-		).toContain("introspect: { casing: 'camel' }");
+		).toContain("introspect: { casing: 'preserve' }");
 	});
 });
 

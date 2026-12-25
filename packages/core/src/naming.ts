@@ -97,7 +97,7 @@ export function resetLegacyNamingWarning(): void {
  * aliases into a single resolved policy.
  *
  * Precedence: `naming.db` / flat shorthand > deprecated aliases > defaults;
- * `naming.auth.db` > deprecated `auth.camelCase` > resolved `naming.db`.
+ * `naming.auth.db` > explicit `naming.db` / `naming.casing` > deprecated `auth.camelCase` > defaults.
  */
 export function resolveNamingConfig(
 	config: Pick<OmniConfig, 'naming' | 'auth'> = {}
@@ -109,6 +109,7 @@ export function resolveNamingConfig(
 	warnLegacyNamingAliases(auth);
 
 	// Flat shorthand targets naming.db; explicit db.* wins over shorthand.
+	const hasExplicitDbCasing = naming.db?.casing !== undefined || naming.casing !== undefined;
 	const dbCasing = naming.db?.casing ?? naming.casing ?? DEFAULT_NAMING.db.casing;
 	const legacyUsePlural = auth?.advanced?.usePlural ?? auth?.usePlural;
 	const dbUsePlural =
@@ -116,7 +117,8 @@ export function resolveNamingConfig(
 
 	const legacyAuthCasing =
 		auth?.camelCase === undefined ? undefined : auth.camelCase ? 'camelCase' : 'snake_case';
-	const authDbCasing = naming.auth?.db?.casing ?? legacyAuthCasing ?? dbCasing;
+	const authDbCasing =
+		naming.auth?.db?.casing ?? (hasExplicitDbCasing ? dbCasing : (legacyAuthCasing ?? dbCasing));
 	const authDbUsePlural = naming.auth?.db?.usePlural ?? dbUsePlural;
 
 	return {

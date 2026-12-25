@@ -44,9 +44,12 @@ const pkg = 'omni-svelte';
  * > in your SvelteKit config if you want remote functions to work.
  */
 export function omni(omniConfig: OmniConfig = {} as OmniConfig): Plugin[] {
-	// Expose resolved naming to CLI tooling (e.g. `omni doctor`) without parsing vite.config.ts.
-	const plugins: Plugin[] = [
-		omniCorePlugin(omniConfig),
+	const corePlugin = omniCorePlugin(omniConfig);
+	// Attach on a plugin object (not the outer array) so it survives `...omni()` spreading
+	// in `omniSvelte()` and user `vite.config.ts` files.
+	(corePlugin as any).omniNaming = resolveNamingConfig(omniConfig);
+	return [
+		corePlugin,
 		plugin_auth_resolver(omniConfig),
 		plugin_omni_virtual_aliases(omniConfig),
 		plugin_auth_codegen(omniConfig),
@@ -70,8 +73,6 @@ export function omni(omniConfig: OmniConfig = {} as OmniConfig): Plugin[] {
 			}
 		}
 	];
-	(plugins as any).omniNaming = resolveNamingConfig(omniConfig);
-	return plugins;
 }
 
 /**

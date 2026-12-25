@@ -65,7 +65,14 @@ describe('naming config resolution', () => {
 			naming: { db: { casing: 'snake_case', usePlural: false } }
 		});
 		expect(explicit.db).toEqual({ casing: 'snake_case', usePlural: false });
-		expect(explicit.auth.db).toEqual({ casing: 'camelCase', usePlural: false });
+		expect(explicit.auth.db).toEqual({ casing: 'snake_case', usePlural: false });
+
+		const shorthand = resolveNamingConfig({
+			auth: { camelCase: true } as any,
+			naming: { casing: 'snake_case' }
+		});
+		expect(shorthand.db.casing).toBe('snake_case');
+		expect(shorthand.auth.db.casing).toBe('snake_case');
 	});
 
 	it('preserves per-entity overrides', () => {
@@ -149,5 +156,36 @@ describe('DrizzleGenerator naming', () => {
 		expect(output).toContain("export const blogPost = pgTable('Legacy_Posts'");
 		expect(output).toContain("authorName: text('Author_Name')");
 		expect(output).toContain("userId: integer('user_id')");
+	});
+
+	it('uses dialect-appropriate table builder when entities overrides table name', () => {
+		const mysqlOutput = new DrizzleGenerator(schema, 'mysql', new Map(), {
+			...DEFAULT_NAMING,
+			entities: { blogPost: { table: 'Legacy_Posts' } }
+		}).generate();
+		expect(mysqlOutput).toContain("export const blogPost = mysqlTable('Legacy_Posts'");
+
+		const sqliteOutput = new DrizzleGenerator(schema, 'sqlite', new Map(), {
+			...DEFAULT_NAMING,
+			entities: { blogPost: { table: 'Legacy_Posts' } }
+		}).generate();
+		expect(sqliteOutput).toContain("export const blogPost = sqliteTable('Legacy_Posts'");
+	});
+});
+
+describe('vite plugin omniNaming exposure', () => {
+	it('preserves omniNaming on a plugin object when spread', async () => {
+		const { omni, omniSvelte } = await import('../../vite/index.js');
+		const spreadOmni = [...omni({ naming: { casing: 'camelCase', usePlural: true } })];
+		expect(spreadOmni.find((p: any) => p?.omniNaming)?.omniNaming).toMatchObject({
+			db: { casing: 'camelCase', usePlural: true },
+			auth: { db: { casing: 'camelCase', usePlural: true } }
+		});
+
+		const fromOmniSvelte = omniSvelte({ naming: { casing: 'snake_case', usePlural: false } });
+		expect(fromOmniSvelte.find((p: any) => p?.omniNaming)?.omniNaming).toMatchObject({
+			db: { casing: 'snake_case', usePlural: false },
+			auth: { db: { casing: 'snake_case', usePlural: false } }
+		});
 	});
 });

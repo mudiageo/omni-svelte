@@ -117,16 +117,16 @@ omniSvelte({
 
 Controls database identifier casing and plurality across user schemas and auth tables. TypeScript keys, `AuthRegistry` keys, validation schemas, and form fields are **always** canonical camelCase singular (`auth.twoFactor`, `emailVerified`) — naming only affects SQL identifiers.
 
-| Option              | Type                                  | Default        | Description                                                             |
-| ------------------- | ------------------------------------- | -------------- | ----------------------------------------------------------------------- |
-| `casing`            | `'snake_case' \| 'camelCase'`         | `'snake_case'` | Shorthand for `db.casing`                                               |
-| `usePlural`         | `boolean`                             | `false`        | Shorthand for `db.usePlural`                                            |
-| `db.casing`         | `'snake_case' \| 'camelCase'`         | `'snake_case'` | SQL table and column casing                                             |
-| `db.usePlural`      | `boolean`                             | `false`        | Pluralize SQL table names (e.g. `users`, `blog_posts`)                  |
-| `ts.casing`         | `'camelCase'`                         | `'camelCase'`  | TypeScript/API key casing (fixed)                                       |
-| `auth.db.casing`    | `'snake_case' \| 'camelCase'`         | `db.casing`    | Auth-only SQL casing override                                           |
-| `auth.db.usePlural` | `boolean`                             | `db.usePlural` | Auth-only SQL plurality override                                        |
-| `entities`          | `Record<string, { table?, column? }>` | `{}`           | Per-entity SQL overrides keyed by `tableName` or `tableName.columnName` |
+| Option              | Type                                  | Default        | Description                                                                              |
+| ------------------- | ------------------------------------- | -------------- | ---------------------------------------------------------------------------------------- |
+| `casing`            | `'snake_case' \| 'camelCase'`         | `'snake_case'` | Shorthand for `db.casing`                                                                |
+| `usePlural`         | `boolean`                             | `false`        | Shorthand for `db.usePlural`                                                             |
+| `db.casing`         | `'snake_case' \| 'camelCase'`         | `'snake_case'` | SQL table and column casing                                                              |
+| `db.usePlural`      | `boolean`                             | `false`        | Pluralize SQL table names (e.g. `users`, `blog_posts`)                                   |
+| `ts.casing`         | `'camelCase'`                         | `'camelCase'`  | TypeScript/API key casing (fixed)                                                        |
+| `auth.db.casing`    | `'snake_case' \| 'camelCase'`         | `db.casing`    | Auth-only SQL casing override                                                            |
+| `auth.db.usePlural` | `boolean`                             | `db.usePlural` | Auth-only SQL plurality override                                                         |
+| `entities`          | `Record<string, { table?, column? }>` | `{}`           | Per-entity SQL overrides for user schemas keyed by `tableName` or `tableName.columnName` |
 
 ```js
 omniSvelte({
@@ -134,7 +134,8 @@ omniSvelte({
 		db: { casing: 'snake_case', usePlural: false },
 		auth: { db: { casing: 'snake_case' } },
 		entities: {
-			'user.emailVerified': { column: 'Email_Verified' }
+			// Applies to user schemas defined via defineSchema()
+			'blogPost.authorName': { column: 'Author_Name' }
 		}
 	}
 });

@@ -297,9 +297,13 @@ export class DrizzleGenerator {
 		return toDbCasing(name, this.naming.db.casing);
 	}
 
-	/** Drizzle v1 casing table builder; plain `pgTable` when the table name is explicitly overridden. */
+	/** Drizzle v1 casing table builder; dialect-specific plain `*Table` when the table name is explicitly overridden. */
 	private tableBuilder(): string {
-		if (this.naming.entities?.[this.schema.name]?.table) return 'pgTable';
+		if (this.naming.entities?.[this.schema.name]?.table) {
+			if (this.databaseType === 'mysql') return 'mysqlTable';
+			if (this.databaseType === 'sqlite') return 'sqliteTable';
+			return 'pgTable';
+		}
 		return this.naming.db.casing === 'camelCase' ? 'camelCase.table' : 'snakeCase.table';
 	}
 

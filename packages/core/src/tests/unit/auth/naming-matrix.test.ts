@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, afterEach } from 'vite-plus/test';
+import { twoFactor } from 'better-auth/plugins';
 import {
 	generateDrizzleSchemaCode,
 	hashAuthConfig,
@@ -39,41 +40,87 @@ describe('auth naming matrix', () => {
 			await mkdir(join(root, '.omni'), { recursive: true });
 
 			const adapterConfig = { provider: dialect, camelCase, usePlural };
+			const authOptions = { user: {}, plugins: [twoFactor()] };
 			const code = await generateDrizzleSchemaCode(
-				{ user: {}, plugins: [] },
+				authOptions,
 				'.omni/auth-schema.ts',
 				adapterConfig
 			);
 			const schemaPath = join(root, '.omni/auth-schema.ts');
 			await writeFile(schemaPath, code, 'utf-8');
-			saveMetadata(root, hashAuthConfig({}, adapterConfig), adapterConfig);
+			saveMetadata(root, hashAuthConfig(authOptions, adapterConfig), adapterConfig);
+
+			if (camelCase) {
+				expect(code).not.toContain('"email_verified"');
+			} else {
+				expect(code).toContain('"email_verified"');
+			}
 
 			const mod = await loadAuthSchemaModule(schemaPath);
 			const registry = introspectAuthModule(mod, { dialect, usePlural });
-			expect([...registry.keys()].sort()).toEqual(['account', 'session', 'user', 'verification']);
+			expect([...registry.keys()].sort()).toEqual([
+				'account',
+				'session',
+				'twoFactor',
+				'user',
+				'verification'
+			]);
 
 			// Registry keys stay canonical camelCase singular even when DB identifiers
 			// are snake_case and/or plural.
 			const user = registry.get('user')!;
 			expect(user.key).toBe('user');
-			const expectedDbTable = usePlural
+			expect(user.tableName).toBe(usePlural ? 'users' : 'user');
+
+			const twoFactorTable = registry.get('twoFactor')!;
+			expect(twoFactorTable.key).toBe('twoFactor');
+			const expectedTwoFactorDbTable = usePlural
 				? camelCase
-					? 'users'
-					: 'users'
+					? 'twoFactors'
+					: 'two_factors'
 				: camelCase
-					? 'user'
-					: 'user';
-			expect(user.tableName).toBe(expectedDbTable);
+					? 'twoFactor'
+					: 'two_factor';
+			expect(twoFactorTable.tableName).toBe(expectedTwoFactorDbTable);
 
 			const dts = renderSchemaDts({ dialect, schemas: registry, hash: 'test' });
 			expect(dts).toContain('"user": true;');
 			expect(dts).toContain('"account": true;');
+			expect(dts).toContain('"twoFactor": true;');
 			expect(dts).not.toContain('"users": true;');
+			expect(dts).not.toContain('"two_factor": true;');
+			expect(dts).not.toContain('"two_factors": true;');
 
 			const sync = new AuthSchemaSync(root);
 			const parsed = await (sync as any).parseSchema();
-			expect([...parsed.keys()].sort()).toEqual(['account', 'session', 'user', 'verification']);
+			expect([...parsed.keys()].sort()).toEqual([
+				'account',
+				'session',
+				'twoFactor',
+				'user',
+				'verification'
+			]);
 			expect(parsed.get('user').columns.has('emailVerified')).toBe(true);
 		}
 	);
+
+	it('preserves auth table names naturally ending in s when usePlural is false', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'omni-naming-jwks-'));
+		roots.push(root);
+		await mkdir(join(root, '.omni'), { recursive: true });
+
+		await writeFile(
+			join(root, '.omni/auth-schema.ts'),
+			`import { pgTable, text } from "omni-svelte/drizzle/pg";
+export const jwks = pgTable("jwks", { id: text("id").primaryKey() });
+export const twoFactor = pgTable("two_factor", { id: text("id").primaryKey() });
+`,
+			'utf-8'
+		);
+		saveMetadata(root, 'test-hash', { provider: 'pg', camelCase: false, usePlural: false });
+
+		const sync = new AuthSchemaSync(root);
+		const parsed = await (sync as any).parseSchema();
+		expect([...parsed.keys()].sort()).toEqual(['jwks', 'twoFactor']);
+	});
 });
