@@ -114,6 +114,14 @@ export default defineConfig({
 });
 ```
 
+SQL tables and columns default to `snake_case` singular identifiers while TypeScript keys, auth registry keys, validation schemas, and form fields stay canonical camelCase singular. Use the top-level `naming` option to configure DB casing/plurality, auth-only overrides, or per-entity SQL names:
+
+```ts
+omniSvelte({
+	naming: { casing: 'camelCase' } // opt in to camelCase DB identifiers
+});
+```
+
 ---
 
 ## Virtual Modules & Path Aliases

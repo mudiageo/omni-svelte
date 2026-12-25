@@ -89,15 +89,15 @@ describe('resolveMigrationsOut', () => {
 });
 
 describe('resolveDialect', () => {
-	it('defaults to postgresql', () => {
-		expect(resolveDialect(makeSchemaConfig())).toBe('postgresql');
+	it('defaults to sqlite when DATABASE_URL is unset', () => {
+		expect(resolveDialect(makeSchemaConfig())).toBe('sqlite');
 	});
 
-	it('uses generation.drizzle.dialect when specified', () => {
+	it('normalizes an explicit mysql dialect to a Drizzle Kit dialect', () => {
 		const config = makeSchemaConfig({
 			generation: { drizzle: { dialect: 'mysql2' } } as any
 		});
-		expect(resolveDialect(config)).toBe('mysql2');
+		expect(resolveDialect(config)).toBe('mysql');
 	});
 });
 
@@ -146,6 +146,24 @@ describe('buildDrizzleConfigContent', () => {
 			'./.omni/auth-schema.ts'
 		);
 		expect(content).toContain("schema: ['./src/lib/db/server/**/*.ts', './.omni/auth-schema.ts'],");
+	});
+
+	it('emits introspect casing matching the configured DB casing', () => {
+		expect(buildDrizzleConfigContent('./schema.ts', './drizzle', 'postgresql')).toContain(
+			"introspect: { casing: 'preserve' }"
+		);
+		expect(
+			buildDrizzleConfigContent(
+				'./schema.ts',
+				'./drizzle',
+				'postgresql',
+				true,
+				true,
+				undefined,
+				undefined,
+				'camel'
+			)
+		).toContain("introspect: { casing: 'camel' }");
 	});
 });
 

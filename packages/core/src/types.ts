@@ -1,6 +1,7 @@
 import type { DatabaseConfig } from '$pkg/database';
 import type { SchemaConfig } from '$pkg/schema/types';
 import type { AuthConfig } from '$pkg/runtime/auth/types';
+import type { NamingConfig } from '$pkg/naming';
 import type { Config, KitConfig } from '@sveltejs/kit';
 
 /**
@@ -23,6 +24,10 @@ export interface OmniConfig {
 	 * Auth configuration options.
 	 */
 	auth?: AuthConfig;
+	/**
+	 * Framework-wide SQL identifier and TypeScript key naming.
+	 */
+	naming?: NamingConfig;
 	/**
 	 * Cache configuration options.
 	 */

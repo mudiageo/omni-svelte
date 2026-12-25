@@ -6,6 +6,7 @@ import * as ts from 'typescript';
 import { read, rimraf, mkdirp, write_if_changed } from '../../utils/filesystem.js';
 import { runtime_directory } from '../../utils/index.js';
 import { generateAuthSchema } from './schema-generator.js';
+import { canonicalKey } from '../../naming.js';
 
 type FieldType = 'string' | 'integer' | 'boolean' | 'timestamp' | 'date' | 'json';
 
@@ -152,7 +153,12 @@ export class AuthSchemaSync {
 						const parsedTable = this.parseTable(callExpr, sourceFile);
 
 						if (parsedTable) {
-							tables.set(parsedTable.name, { ...parsedTable, varName });
+							// Key by the canonical camelCase export name so SQL casing/plurality
+							// never leak into Omni schema names, AuthRegistry keys, or models.
+							tables.set(canonicalKey(varName || parsedTable.name, true), {
+								...parsedTable,
+								varName
+							});
 						}
 					}
 				}
@@ -228,7 +234,9 @@ export class AuthSchemaSync {
 		};
 
 		for (const [tableName, table] of auth) {
-			const existingSchema = existing.find((s) => s.name === tableName);
+			const existingSchema = existing.find(
+				(s) => s.name === tableName || canonicalKey(s.name, true) === canonicalKey(tableName, true)
+			);
 
 			if (!existingSchema) {
 				changes.newTables.push(tableName);
@@ -260,7 +268,9 @@ export class AuthSchemaSync {
 		}
 
 		for (const tableName of changes.modifiedTables) {
-			const existingSchema = existing.find((s) => s.name === tableName);
+			const existingSchema = existing.find(
+				(s) => s.name === tableName || canonicalKey(s.name, true) === canonicalKey(tableName, true)
+			);
 			const authTable = auth.get(tableName);
 
 			if (existingSchema && authTable) {

@@ -3,9 +3,11 @@ import { runtime_directory } from '../../utils/index.js';
 import type { AuthConfig } from './types.js';
 import { mapAdditionalFields } from './additional-fields.js';
 import { AuthDiagnostic } from './diagnostics.js';
+import { resolveNamingConfig, type ResolvedNamingConfig } from '../../naming.js';
 
 export interface AuthConfigGenerateOptions {
 	provider?: 'pg' | 'mysql' | 'sqlite';
+	naming?: ResolvedNamingConfig;
 }
 
 export async function generateAuthConfig(
@@ -25,10 +27,11 @@ export class AuthConfigGenerator {
 	}
 
 	private async generateAuthConfig(authConfig: AuthConfig, options?: AuthConfigGenerateOptions) {
+		const authDb = (options?.naming ?? resolveNamingConfig({ auth: authConfig })).auth.db;
 		const adapterConfig = {
 			provider: options?.provider ?? 'pg',
-			camelCase: authConfig.camelCase ?? true,
-			usePlural: Boolean((authConfig as any)?.advanced?.usePlural ?? authConfig.usePlural)
+			camelCase: authDb.casing === 'camelCase',
+			usePlural: authDb.usePlural
 		};
 
 		const configCode = `

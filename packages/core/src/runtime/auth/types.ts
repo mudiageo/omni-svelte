@@ -109,6 +109,8 @@ export interface AuthConfig {
 
 	/**
 	 * Whether Better Auth uses plural table names (e.g. `users` instead of `user`).
+	 *
+	 * @deprecated Use top-level `naming: { db: { usePlural } }` (or `naming.auth.db.usePlural`).
 	 */
 	usePlural?: boolean;
 
@@ -117,8 +119,8 @@ export interface AuthConfig {
 	 * (e.g. `emailVerified`, `createdAt`) instead of snake_case
 	 * (e.g. `email_verified`, `created_at`).
 	 *
-	 * Defaults to `true` to preserve existing OmniSvelte auth schema names.
-	 * Note: a future framework-wide casing option may supply the default here.
+	 * @deprecated Use top-level `naming: { db: { casing: 'camelCase' } }` (or
+	 * `naming.auth.db.casing` for auth-only casing). Defaults to snake_case.
 	 */
 	camelCase?: boolean;
 

@@ -14,6 +14,7 @@ import { writeFile, mkdir } from 'fs/promises';
 import { dirname } from 'path';
 import { syncAuthSchemas } from '../runtime/auth/auth-sync.js';
 import { resolveDatabaseConfig } from '../database/dialect.js';
+import { resolveNamingConfig } from '../naming.js';
 import { getAuthRegistry, renderSchemaDts } from '../runtime/auth/registry.js';
 import { checkAuthShadowing } from '../schema/auth-reference.js';
 import {
@@ -396,6 +397,7 @@ export async function generateAllSchemas(
 			...config.output.drizzle,
 			databaseType: resolvedDb.dialect,
 			dialect: resolvedDb.drizzleDialect,
+			naming: resolveNamingConfig(omniConfig ?? {}),
 			drizzle: config.output.drizzle,
 			zod: config.output.zod,
 			model: config.output.model

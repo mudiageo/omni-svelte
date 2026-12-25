@@ -16,6 +16,9 @@ import {
 	getVirtualRelationRegistry,
 	type VirtualRelationRegistry
 } from '../../schema/virtual-relations.js';
+import { deriveKey } from '../../naming.js';
+
+export { deriveKey } from '../../naming.js';
 
 export type PkType = 'text' | 'uuid' | 'integer' | 'serial' | 'bigint';
 export type Dialect = 'pg' | 'mysql' | 'sqlite';
@@ -44,19 +47,6 @@ export interface AuthRegistry {
 	dialect: Dialect;
 	schemas: Map<string, SystemSchema>; // by key
 	hash: string; // content hash of .omni/auth-schema.ts
-}
-
-/**
- * Maps a DB table name to a stable registry key.
- * When Better Auth is configured with `usePlural: true`, table names end with
- * `s` (e.g. `users`). `deriveKey` strips the trailing `s` so the key is
- * always singular (`user`), matching the string users write in `auth.user`.
- */
-export function deriveKey(tableName: string, usePlural: boolean): string {
-	if (usePlural && tableName.length > 1 && tableName.endsWith('s')) {
-		return tableName.slice(0, -1);
-	}
-	return tableName;
 }
 
 /**
@@ -115,7 +105,9 @@ export function introspectAuthModule(
 
 		const cfg: any = getConfig(value, opts.dialect);
 		const tableName = getTableName(value as any);
-		const key = deriveKey(tableName, opts.usePlural);
+		// Derive from the Drizzle export name (canonical camelCase) so SQL casing
+		// and plurality never leak into AuthRegistry keys (`auth.twoFactor`).
+		const key = deriveKey(exportName, opts.usePlural);
 
 		if (out.has(key)) {
 			throw new AuthDiagnostic(
@@ -304,10 +296,11 @@ export async function loadAuthSchemaModule(file: string): Promise<Record<string,
 	for (const dialect of dialects) {
 		const rootUrl = pathToFileURL(require.resolve('drizzle-orm')).href;
 		const coreUrl = pathToFileURL(require.resolve(`drizzle-orm/${dialect}-core`)).href;
+		const casingUrl = pathToFileURL(require.resolve(`drizzle-orm/${dialect}-core/casing`)).href;
 		const shimPath = join(dirname(file), `.omni-drizzle-${dialect}-${suffix}.mjs`);
 		await writeFile(
 			shimPath,
-			`export * from ${JSON.stringify(rootUrl)};\nexport * from ${JSON.stringify(coreUrl)};\n`
+			`export * from ${JSON.stringify(rootUrl)};\nexport * from ${JSON.stringify(coreUrl)};\nexport * from ${JSON.stringify(casingUrl)};\n`
 		);
 		tempPaths.push(shimPath);
 		rewritten = rewritten.replace(

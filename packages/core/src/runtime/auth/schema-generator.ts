@@ -12,7 +12,7 @@ import { loadAuthSchemaModule } from './registry.js';
  * `configHash`. Bump whenever the emitted schema format changes (for example,
  * switching emitters or relation format) so stale cached schemas regenerate.
  */
-export const SCHEMA_GENERATOR_VERSION = '2.0-relations-v2';
+export const SCHEMA_GENERATOR_VERSION = '2.1-snake-case-default';
 
 export interface AuthAdapterConfig {
 	provider?: 'pg' | 'mysql' | 'sqlite';
@@ -20,10 +20,21 @@ export interface AuthAdapterConfig {
 	usePlural?: boolean;
 }
 
-interface SchemaMetadata {
+export interface SchemaMetadata {
 	configHash: string;
 	generatedAt: number;
 	version: string;
+	/** Effective auth DB naming recorded when the schema was generated. */
+	naming?: { camelCase: boolean; usePlural: boolean };
+}
+
+/** Returns the effective auth DB naming recorded alongside a generated schema. */
+export function readAuthSchemaMetadata(projectRoot: string): SchemaMetadata | null {
+	try {
+		return JSON.parse(read(resolve(projectRoot, '.omni/auth-schema.meta.json')));
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -36,7 +47,7 @@ export function hashAuthConfig(config: any, adapterConfig?: AuthAdapterConfig): 
 	const relevantConfig = {
 		generatorVersion: SCHEMA_GENERATOR_VERSION,
 		database: adapterConfig?.provider ?? config.database?.type,
-		camelCase: adapterConfig?.camelCase ?? config.camelCase ?? true,
+		camelCase: adapterConfig?.camelCase ?? config.camelCase ?? false,
 		usePlural: adapterConfig?.usePlural ?? config.usePlural ?? false,
 		plugins: config.plugins?.map((p: any) => ({
 			id: p.id || p.name || p.$id,
@@ -70,11 +81,20 @@ export function shouldRegenerateSchema(projectRoot: string, configHash: string):
 /**
  * Save metadata about generated schema
  */
-export function saveMetadata(projectRoot: string, configHash: string): void {
+export function saveMetadata(
+	projectRoot: string,
+	configHash: string,
+	adapterConfig?: AuthAdapterConfig,
+	authOptions?: any
+): void {
 	const metadata: SchemaMetadata = {
 		configHash,
 		generatedAt: Date.now(),
-		version: SCHEMA_GENERATOR_VERSION
+		version: SCHEMA_GENERATOR_VERSION,
+		naming: {
+			camelCase: adapterConfig?.camelCase ?? authOptions?.camelCase ?? false,
+			usePlural: adapterConfig?.usePlural ?? authOptions?.usePlural ?? false
+		}
 	};
 
 	const metadataPath = resolve(projectRoot, '.omni/auth-schema.meta.json');
@@ -113,7 +133,7 @@ export async function getAuthSchema(
 	if (shouldRegenerate) {
 		if (isDev) console.log('🔧 Regenerating auth schema (config changed)...');
 		await generateAuthSchema(projectRoot, authSchemaPath, isDev);
-		saveMetadata(projectRoot, hash);
+		saveMetadata(projectRoot, hash, adapterConfig, config);
 	}
 
 	return loadAuthSchemaModule(authSchemaPath);
@@ -177,7 +197,7 @@ export async function generateAuthSchema(
 		}
 
 		// Save metadata for change detection
-		saveMetadata(projectRoot, hash);
+		saveMetadata(projectRoot, hash, adapterConfig, authOptions);
 
 		if (verbose) console.log('   ✅ Schema generated successfully');
 	} catch (error) {
@@ -287,7 +307,7 @@ export async function generateDrizzleSchemaCode(
 ): Promise<string> {
 	const databaseType: 'pg' | 'mysql' | 'sqlite' =
 		adapterConfig?.provider ?? authOptions.database?.type ?? 'pg';
-	const camelCase = adapterConfig?.camelCase ?? authOptions.camelCase ?? true;
+	const camelCase = adapterConfig?.camelCase ?? authOptions.camelCase ?? false;
 	const usePlural = adapterConfig?.usePlural ?? authOptions.usePlural ?? false;
 
 	const normalizedOptions = normalizeBigintFields(authOptions);

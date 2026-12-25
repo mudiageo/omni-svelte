@@ -13,6 +13,7 @@ import { generateAuthConfig } from '../runtime/auth/generator.js';
 import { buildAuthRegistry } from '../runtime/auth/registry.js';
 import { omniMigrationsPlugin } from './migrations.js';
 import { getDatabaseAmbientType, resolveDatabaseConfig } from '../database/dialect.js';
+import { resolveNamingConfig } from '../naming.js';
 import type { KitConfig } from '@sveltejs/kit';
 
 // In development use pkg as import so svelte-package does not rewrite generated strings to relative paths
@@ -43,7 +44,8 @@ const pkg = 'omni-svelte';
  * > in your SvelteKit config if you want remote functions to work.
  */
 export function omni(omniConfig: OmniConfig = {} as OmniConfig): Plugin[] {
-	return [
+	// Expose resolved naming to CLI tooling (e.g. `omni doctor`) without parsing vite.config.ts.
+	const plugins: Plugin[] = [
 		omniCorePlugin(omniConfig),
 		plugin_auth_resolver(omniConfig),
 		plugin_omni_virtual_aliases(omniConfig),
@@ -68,6 +70,8 @@ export function omni(omniConfig: OmniConfig = {} as OmniConfig): Plugin[] {
 			}
 		}
 	];
+	(plugins as any).omniNaming = resolveNamingConfig(omniConfig);
+	return plugins;
 }
 
 /**
@@ -133,9 +137,7 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 				await buildAuthRegistry({
 					root: config.root,
 					dialect,
-					usePlural: Boolean(
-						(omniConfig.auth as any)?.advanced?.usePlural ?? omniConfig.auth?.usePlural
-					)
+					usePlural: resolveNamingConfig(omniConfig).auth.db.usePlural
 				});
 			}
 
@@ -550,7 +552,10 @@ const plugin_auth_codegen = (omniConfig: OmniConfig): Plugin => ({
 		// Generate Better Auth config internally
 
 		if (omniConfig?.auth) {
-			await generateAuthConfig(omniConfig.auth, { provider: resolveAuthDialect(omniConfig) });
+			await generateAuthConfig(omniConfig.auth, {
+				provider: resolveAuthDialect(omniConfig),
+				naming: resolveNamingConfig(omniConfig)
+			});
 		}
 	},
 	configureServer(server) {
@@ -560,7 +565,10 @@ const plugin_auth_codegen = (omniConfig: OmniConfig): Plugin => ({
 		server.watcher.on('change', async (file) => {
 			if (file.endsWith('svelte.config.js')) {
 				if (omniConfig?.auth) {
-					await generateAuthConfig(omniConfig.auth, { provider: resolveAuthDialect(omniConfig) });
+					await generateAuthConfig(omniConfig.auth, {
+						provider: resolveAuthDialect(omniConfig),
+						naming: resolveNamingConfig(omniConfig)
+					});
 				}
 			}
 		});
@@ -766,11 +774,13 @@ function applyExperimentalConfig(options: OmniSvelteConfig) {
  * export instead.
  */
 export function omniSvelte(options: OmniSvelteConfig = {} as OmniSvelteConfig) {
-	const { database, schema, auth, logging, cors, analytics, errorReporting, ...rest } = options;
+	const { database, schema, auth, naming, logging, cors, analytics, errorReporting, ...rest } =
+		options;
 	const omniConfig: OmniConfig = {
 		database,
 		schema,
 		auth,
+		naming,
 		logging,
 		cors,
 		analytics,

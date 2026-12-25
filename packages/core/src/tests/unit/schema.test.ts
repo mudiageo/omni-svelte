@@ -164,7 +164,7 @@ describe('Schema System', () => {
 			expect(output).toContain('varchar');
 			expect(output).toContain('boolean');
 			expect(output).toContain('timestamp');
-			expect(output).toContain('pgTable');
+			expect(output).toContain('snakeCase.table');
 			expect(output).toContain('index');
 		});
 
@@ -172,7 +172,7 @@ describe('Schema System', () => {
 			const generator = new DrizzleGenerator(mockUserSchema);
 			const output = generator.generate();
 
-			expect(output).toContain(`export const users = pgTable('users'`);
+			expect(output).toContain(`export const users = snakeCase.table('users'`);
 			expect(output).toContain(`id: serial('id').primaryKey()`);
 			expect(output).toContain(`name: varchar('name', { length: 255 }).notNull()`);
 			// email is type 'email' → text() in the generator
@@ -262,8 +262,8 @@ describe('Schema System', () => {
 
 			expect(outputs).toHaveLength(1);
 			expect(outputs[0].type).toBe('drizzle');
-			expect(outputs[0].content).toContain('export const users = pgTable');
-			expect(outputs[0].content).toContain('export const posts = pgTable');
+			expect(outputs[0].content).toContain('export const users = snakeCase.table');
+			expect(outputs[0].content).toContain('export const posts = snakeCase.table');
 			// Should import from omni-svelte/drizzle/pg exactly once
 			const importCount = (outputs[0].content.match(/from 'omni-svelte\/drizzle\/pg'/g) || [])
 				.length;
@@ -297,7 +297,7 @@ describe('Schema System', () => {
 			};
 			const generator = new DrizzleGenerator(schema);
 			const output = generator.generate();
-			expect(output).toContain(`integer('postId')`);
+			expect(output).toContain(`integer('post_id')`);
 			expect(output).toContain(`.references(() => posts.id)`);
 		});
 
@@ -319,7 +319,7 @@ describe('Schema System', () => {
 			};
 			const generator = new DrizzleGenerator(schema);
 			const output = generator.generate();
-			expect(output).toContain("text('authorId')");
+			expect(output).toContain("text('author_id')");
 			expect(output).toContain('.references(() => user.id)');
 			expect(output).toContain('.notNull()');
 		});
@@ -342,7 +342,7 @@ describe('Schema System', () => {
 			};
 			const generator = new DrizzleGenerator(schema);
 			const output = generator.generate();
-			expect(output).toContain("uuid('orgId')");
+			expect(output).toContain("uuid('org_id')");
 			expect(output).toContain('.references(() => organizations.id)');
 		});
 
