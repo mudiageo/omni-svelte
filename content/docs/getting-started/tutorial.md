@@ -69,7 +69,7 @@ export const Product = defineSchema('products', {
 
 export const Feedback = defineSchema('feedback', {
 	title: field.string(),
-	description: field.text(),
+	description: field.string(),
 	status: field.enum(['open', 'planned', 'shipped']).default('open'),
 	upvotes: field.integer().default(0),
 	productId: field.references(() => Product.id),

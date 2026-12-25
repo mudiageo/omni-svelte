@@ -20,8 +20,9 @@ import { db } from '$db';
 ## Type
 
 ```ts
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-const db: PostgresJsDatabase;
+// Matches your resolved dialect: LibSQLDatabase (default), PostgresJsDatabase, or MySql2Database
+import type { LibSQLDatabase } from 'drizzle-orm/libsql';
+const db: LibSQLDatabase;
 ```
 
 ## Basic usage
