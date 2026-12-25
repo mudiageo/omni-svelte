@@ -4,6 +4,7 @@
 	"changesets": [
 		"closed-auth",
 		"db-sdk-exit-guard",
+		"dedupe-auth-schema-export",
 		"dialect-agnostic-runtime-helpers",
 		"dialect-aware-config-migrations",
 		"dialect-aware-schema-scaffolding",
@@ -20,6 +21,7 @@
 		"fix-generic-oauth-client-plugin",
 		"fix-package-import-interpolation",
 		"fix-ts-user-hooks-virtual-id",
+		"framework-naming-snake-case",
 		"pkg-pr-new-previews",
 		"restore-db-sdk-output",
 		"schema-partial-indexes",
