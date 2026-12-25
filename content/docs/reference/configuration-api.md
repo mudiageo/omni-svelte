@@ -19,6 +19,7 @@ interface OmniConfig {
 	database?: DatabaseConfig;
 	schema?: SchemaConfig;
 	auth?: AuthConfig;
+	naming?: NamingConfig;
 	plugins?: OmniPlugin[];
 	logging?: { enabled: boolean };
 	cors?: { enabled: boolean; origins?: string[] };
@@ -94,6 +95,26 @@ interface AuthConfig {
 		passkey?: boolean;
 		username?: boolean;
 	};
+}
+```
+
+## `NamingConfig`
+
+```ts
+type DbCasing = 'snake_case' | 'camelCase';
+
+interface NamingConfig {
+	casing?: DbCasing; // shorthand for db.casing, default: 'snake_case'
+	usePlural?: boolean; // shorthand for db.usePlural, default: false
+	db?: {
+		casing?: DbCasing; // default: 'snake_case'
+		usePlural?: boolean; // default: false
+	};
+	ts?: { casing?: 'camelCase' }; // always 'camelCase'
+	auth?: {
+		db?: { casing?: DbCasing; usePlural?: boolean }; // overrides auth DB naming only
+	};
+	entities?: Record<string, { table?: string; column?: string }>;
 }
 ```
 

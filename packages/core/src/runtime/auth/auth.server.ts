@@ -37,7 +37,7 @@ export const auth = betterAuth({
 	...generatedConfig,
 	database: drizzleAdapter(db, {
 		provider: adapterConfig?.provider ?? 'pg',
-		camelCase: adapterConfig?.camelCase ?? true,
+		camelCase: adapterConfig?.camelCase ?? false,
 		usePlural: adapterConfig?.usePlural ?? false,
 		schema
 	}),

@@ -68,7 +68,8 @@ function buildDrizzleConfigContent(
 	verbose = true,
 	strict = true,
 	authSchemaPath?: string,
-	sqliteFallbackUrl?: string
+	sqliteFallbackUrl?: string,
+	introspectCasing: 'camel' | 'preserve' = 'camel'
 ): string {
 	const schemaLine = authSchemaPath
 		? `\tschema: ['${schemaGlob}', '${authSchemaPath}'],`
@@ -93,6 +94,7 @@ function buildDrizzleConfigContent(
 		`\tout: '${migrationsOut}',`,
 		`\tdialect: '${dialect}',`,
 		credentialsLine,
+		`\tintrospect: { casing: '${introspectCasing}' },`,
 		`\tverbose: ${verbose},`,
 		`\tstrict: ${strict},`,
 		`});`,
@@ -141,6 +143,8 @@ export async function generateDrizzleConfig(
 
 	const authSchemaFile = resolve(root, '.omni/auth-schema.ts');
 	const authSchemaPath = existsSync(authSchemaFile) ? './.omni/auth-schema.ts' : undefined;
+	// Drizzle Kit's introspect.casing controls generated JS/TS keys; Omni keeps TS keys camelCase.
+	const introspectCasing = 'camel';
 
 	const newContent = buildDrizzleConfigContent(
 		schemaGlob,
@@ -148,7 +152,9 @@ export async function generateDrizzleConfig(
 		dialect,
 		verbose,
 		strict,
-		authSchemaPath
+		authSchemaPath,
+		undefined,
+		introspectCasing
 	);
 
 	// Idempotency check — skip write if content is unchanged

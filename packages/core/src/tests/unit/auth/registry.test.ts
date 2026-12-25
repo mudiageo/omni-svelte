@@ -186,7 +186,7 @@ export const authRelations = defineRelationsPart({ user, twoFactor }, () => ({})
 
 		try {
 			const registry = await buildAuthRegistry({ root, dialect: 'pg', usePlural: false });
-			expect([...registry.schemas.keys()].sort()).toEqual(['two_factor', 'user']);
+			expect([...registry.schemas.keys()].sort()).toEqual(['twoFactor', 'user']);
 			expect(
 				registry.schemas.get('user')!.columns.find((c) => c.name === 'email_verified')?.property
 			).toBe('emailVerified');

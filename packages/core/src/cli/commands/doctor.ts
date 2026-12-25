@@ -10,6 +10,7 @@ import {
 	maskDatabaseUrl,
 	resolveDatabaseConfig
 } from '../../database/dialect.js';
+import type { ResolvedNamingConfig } from '../../naming.js';
 
 export interface DoctorCommandOptions {
 	cwd?: string;
@@ -98,6 +99,37 @@ export async function handleDoctorCommand(options: DoctorCommandOptions): Promis
 		});
 	}
 
+	// ── Effective auth naming vs. generated .omni/auth-schema.meta.json ─────
+	const effectiveNaming = await loadEffectiveNaming(cwd);
+	const metaPath = join(cwd, '.omni', 'auth-schema.meta.json');
+	if (effectiveNaming && existsSync(metaPath)) {
+		try {
+			const meta = JSON.parse(readFileSync(metaPath, 'utf-8'));
+			const expected = {
+				camelCase: effectiveNaming.auth.db.casing === 'camelCase',
+				usePlural: effectiveNaming.auth.db.usePlural
+			};
+			const stale =
+				!meta.naming ||
+				meta.naming.camelCase !== expected.camelCase ||
+				meta.naming.usePlural !== expected.usePlural;
+			checks.push({
+				label: 'Auth schema naming matches config',
+				ok: !stale,
+				hint: stale
+					? `Generated auth schema uses different naming (camelCase=${meta.naming?.camelCase ?? 'unknown'}, usePlural=${meta.naming?.usePlural ?? 'unknown'}) than configured (camelCase=${expected.camelCase}, usePlural=${expected.usePlural}). Re-run the dev server to regenerate .omni/auth-schema.ts and migrate existing tables/columns before deploying.`
+					: undefined
+			});
+		} catch {
+			// malformed metadata — report as stale
+			checks.push({
+				label: 'Auth schema naming matches config',
+				ok: false,
+				hint: 'Could not read .omni/auth-schema.meta.json. Re-run the dev server to regenerate the auth schema.'
+			});
+		}
+	}
+
 	// ── omni-svelte version ────────────────────────────────────────────────
 	try {
 		const pkgPath = join(cwd, 'node_modules', 'omni-svelte', 'package.json');
@@ -125,4 +157,32 @@ export async function handleDoctorCommand(options: DoctorCommandOptions): Promis
 			? pc.green('Everything looks good!')
 			: pc.yellow('Some checks failed. See warnings above.')
 	);
+}
+
+/** Loads the resolved `naming` policy exposed by `omni()` plugins in vite.config.ts. */
+async function loadEffectiveNaming(cwd: string): Promise<ResolvedNamingConfig | null> {
+	try {
+		const { loadConfigFromFile } = await import('vite');
+		const loaded = await loadConfigFromFile(
+			{ command: 'serve', mode: 'development' },
+			undefined,
+			cwd
+		);
+		const candidates: any[] = [];
+		const walk = (items: any[]) => {
+			for (const item of items) {
+				if (!item) continue;
+				candidates.push(item);
+				if (Array.isArray(item)) walk(item);
+			}
+		};
+		walk(loaded?.config.plugins ?? []);
+		for (const candidate of candidates) {
+			const naming = candidate?.omniNaming as ResolvedNamingConfig | undefined;
+			if (naming) return naming;
+		}
+	} catch {
+		// Vite config unavailable or not evaluable — skip the naming check.
+	}
+	return null;
 }

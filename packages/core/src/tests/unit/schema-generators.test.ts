@@ -48,7 +48,7 @@ describe('Schema Generators with Path Resolution', () => {
 			expect(outputs).toHaveLength(1);
 			expect(outputs[0].path).toBe('./src/lib/db/server/schema.ts');
 			expect(outputs[0].type).toBe('drizzle');
-			expect(outputs[0].content).toContain('export const users = pgTable');
+			expect(outputs[0].content).toContain('export const users = snakeCase.table');
 			expect(outputs[0].content).toContain('(t) => [');
 			expect(outputs[0].content).toContain("index('users_email_idx').on(t.email)");
 			expect(outputs[0].content).not.toContain('export const users_email_idx = index');

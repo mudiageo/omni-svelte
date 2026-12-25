@@ -33,7 +33,7 @@ describe('relations-v2 auth schema generation', () => {
 		}
 	);
 
-	it('defaults to camelCase column names when camelCase is omitted', async () => {
+	it('defaults to snake_case DB columns with camelCase TS properties when camelCase is omitted', async () => {
 		const code = await generateDrizzleSchemaCode(
 			{ user: {}, plugins: [] },
 			'.omni/auth-schema.ts',
@@ -42,20 +42,21 @@ describe('relations-v2 auth schema generation', () => {
 
 		expect(code).toContain('emailVerified');
 		expect(code).toContain('createdAt');
-		expect(code).not.toContain('"email_verified"');
-		expect(code).not.toContain('"created_at"');
-	});
-
-	it('emits snake_case column names when camelCase is false', async () => {
-		const code = await generateDrizzleSchemaCode(
-			{ user: {}, plugins: [] },
-			'.omni/auth-schema.ts',
-			{ provider: 'pg', camelCase: false }
-		);
-
 		expect(code).toContain('"email_verified"');
 		expect(code).toContain('"created_at"');
 		expect(code).toContain('"user_id"');
+	});
+
+	it('emits camelCase DB columns when camelCase is true', async () => {
+		const code = await generateDrizzleSchemaCode(
+			{ user: {}, plugins: [] },
+			'.omni/auth-schema.ts',
+			{ provider: 'pg', camelCase: true }
+		);
+
+		expect(code).toContain('emailVerified');
+		expect(code).not.toContain('"email_verified"');
+		expect(code).not.toContain('"created_at"');
 	});
 
 	it('emits plural table names when usePlural is true', async () => {

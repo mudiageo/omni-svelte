@@ -86,7 +86,7 @@ describe('resolveReference', () => {
 			hash: 'composite-hash'
 		};
 
-		const target = { kind: 'system' as const, key: 'user_role' };
+		const target = { kind: 'system' as const, key: 'userRole' };
 		expect(() =>
 			resolveReference(target, {
 				registry: compositeReg,

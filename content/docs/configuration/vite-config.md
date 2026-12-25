@@ -17,6 +17,7 @@ omniSvelte({
   database?:       DatabaseConfig;
   schema?:         SchemaConfig;
   auth?:           AuthConfig;
+  naming?:         NamingConfig;
   logging?:        { enabled: boolean };
   cors?:           { enabled: boolean };
   analytics?:      { enabled: boolean };
@@ -80,20 +81,20 @@ omniSvelte({
 
 Configures [Better-Auth](https://better-auth.com).
 
-| Option                     | Type      | Default                 | Description                                                 |
-| -------------------------- | --------- | ----------------------- | ----------------------------------------------------------- |
-| `enabled`                  | `boolean` | `false`                 | Enable auth integration                                     |
-| `secret`                   | `string`  | —                       | Secret key for signing sessions                             |
-| `baseURL`                  | `string`  | `http://localhost:5173` | Public URL of your app                                      |
-| `basePath`                 | `string`  | `/api/auth`             | Auth API route prefix                                       |
-| `usePlural`                | `boolean` | `false`                 | Use plural table names (e.g. `users` instead of `user`)     |
-| `camelCase`                | `boolean` | `true`                  | Use camelCase table/column names (`false` emits snake_case) |
-| `emailAndPassword.enabled` | `boolean` | `true`                  | Enable email + password auth                                |
-| `session.expiresIn`        | `number`  | `604800`                | Session lifetime in seconds (7 days)                        |
-| `plugins.username`         | `boolean` | `false`                 | Enable username plugin                                      |
-| `plugins.magicLink`        | `boolean` | `false`                 | Enable magic link plugin                                    |
-| `plugins.twoFactor`        | `boolean` | `false`                 | Enable 2FA plugin                                           |
-| `plugins.passkey`          | `boolean` | `false`                 | Enable passkey plugin                                       |
+| Option                     | Type      | Default                 | Description                             |
+| -------------------------- | --------- | ----------------------- | --------------------------------------- |
+| `enabled`                  | `boolean` | `false`                 | Enable auth integration                 |
+| `secret`                   | `string`  | —                       | Secret key for signing sessions         |
+| `baseURL`                  | `string`  | `http://localhost:5173` | Public URL of your app                  |
+| `basePath`                 | `string`  | `/api/auth`             | Auth API route prefix                   |
+| `usePlural`                | `boolean` | `false`                 | Deprecated: use `naming.usePlural`      |
+| `camelCase`                | `boolean` | —                       | Deprecated: use `naming.auth.db.casing` |
+| `emailAndPassword.enabled` | `boolean` | `true`                  | Enable email + password auth            |
+| `session.expiresIn`        | `number`  | `604800`                | Session lifetime in seconds (7 days)    |
+| `plugins.username`         | `boolean` | `false`                 | Enable username plugin                  |
+| `plugins.magicLink`        | `boolean` | `false`                 | Enable magic link plugin                |
+| `plugins.twoFactor`        | `boolean` | `false`                 | Enable 2FA plugin                       |
+| `plugins.passkey`          | `boolean` | `false`                 | Enable passkey plugin                   |
 
 ```js
 omniSvelte({
@@ -109,6 +110,48 @@ omniSvelte({
 	}
 });
 ```
+
+---
+
+## `naming`
+
+Controls database identifier casing and plurality across user schemas and auth tables. TypeScript keys, `AuthRegistry` keys, validation schemas, and form fields are **always** canonical camelCase singular (`auth.twoFactor`, `emailVerified`) — naming only affects SQL identifiers.
+
+| Option              | Type                                  | Default        | Description                                                                              |
+| ------------------- | ------------------------------------- | -------------- | ---------------------------------------------------------------------------------------- |
+| `casing`            | `'snake_case' \| 'camelCase'`         | `'snake_case'` | Shorthand for `db.casing`                                                                |
+| `usePlural`         | `boolean`                             | `false`        | Shorthand for `db.usePlural`                                                             |
+| `db.casing`         | `'snake_case' \| 'camelCase'`         | `'snake_case'` | SQL table and column casing                                                              |
+| `db.usePlural`      | `boolean`                             | `false`        | Pluralize SQL table names (e.g. `users`, `blog_posts`)                                   |
+| `ts.casing`         | `'camelCase'`                         | `'camelCase'`  | TypeScript/API key casing (fixed)                                                        |
+| `auth.db.casing`    | `'snake_case' \| 'camelCase'`         | `db.casing`    | Auth-only SQL casing override                                                            |
+| `auth.db.usePlural` | `boolean`                             | `db.usePlural` | Auth-only SQL plurality override                                                         |
+| `entities`          | `Record<string, { table?, column? }>` | `{}`           | Per-entity SQL overrides for user schemas keyed by `tableName` or `tableName.columnName` |
+
+```js
+omniSvelte({
+	naming: {
+		db: { casing: 'snake_case', usePlural: false },
+		auth: { db: { casing: 'snake_case' } },
+		entities: {
+			// Applies to user schemas defined via defineSchema()
+			'blogPost.authorName': { column: 'Author_Name' }
+		}
+	}
+});
+```
+
+### Migrating from camelCase identifiers
+
+The default is now `snake_case` for SQL tables and columns. If your existing database uses camelCase identifiers, opt in to the previous default:
+
+```js
+omniSvelte({
+	naming: { casing: 'camelCase' }
+});
+```
+
+Auth registry keys and model properties remain camelCase singular in both modes. When switching an existing database, regenerate your schema, migrate existing tables and columns to the new names, and run `omni doctor` to confirm the generated auth schema matches your config.
 
 ---
 

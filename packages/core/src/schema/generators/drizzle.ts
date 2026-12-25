@@ -13,6 +13,7 @@ import {
 } from '../auth-reference.js';
 import { getAuthRegistry } from '../../runtime/auth/registry.js';
 import { AuthDiagnostic } from '../../runtime/auth/diagnostics.js';
+import { DEFAULT_NAMING, pluralize, toDbCasing, type ResolvedNamingConfig } from '../../naming.js';
 
 const {
 	pgTable,
@@ -277,8 +278,34 @@ export class DrizzleGenerator {
 		private userSchemaByTable: Map<
 			string,
 			{ tableName: string; pk: ResolvedReference['pk'] }
-		> = new Map()
+		> = new Map(),
+		private naming: ResolvedNamingConfig = DEFAULT_NAMING
 	) {}
+
+	/** SQL table name after applying configured DB casing, plurality, and entity override. */
+	private dbTableName(): string {
+		const override = this.naming.entities?.[this.schema.name]?.table;
+		if (override) return override;
+		const base = this.naming.db.usePlural ? pluralize(this.schema.name) : this.schema.name;
+		return toDbCasing(base, this.naming.db.casing);
+	}
+
+	/** SQL column name after applying configured DB casing and entity override. */
+	private dbColumnName(name: string): string {
+		const override = this.naming.entities?.[`${this.schema.name}.${name}`]?.column;
+		if (override) return override;
+		return toDbCasing(name, this.naming.db.casing);
+	}
+
+	/** Drizzle v1 casing table builder; dialect-specific plain `*Table` when the table name is explicitly overridden. */
+	private tableBuilder(): string {
+		if (this.naming.entities?.[this.schema.name]?.table) {
+			if (this.databaseType === 'mysql') return 'mysqlTable';
+			if (this.databaseType === 'sqlite') return 'sqliteTable';
+			return 'pgTable';
+		}
+		return this.naming.db.casing === 'camelCase' ? 'camelCase.table' : 'snakeCase.table';
+	}
 
 	private resolveTargetName(targetFn?: () => any): string {
 		if (!targetFn) return 'unknown';
@@ -439,6 +466,7 @@ export class DrizzleGenerator {
 	// New method for multiple schemas with output config
 	async generateFiles(schemas: Schema[], outputConfig: any): Promise<GeneratedOutput[]> {
 		const outputs: GeneratedOutput[] = [];
+		const naming: ResolvedNamingConfig = outputConfig.naming ?? this.naming;
 
 		const pathResolver = new PathResolver({
 			drizzle: outputConfig,
@@ -468,7 +496,8 @@ export class DrizzleGenerator {
 				const generator = new DrizzleGenerator(
 					schema,
 					outputConfig.databaseType,
-					userSchemaByTable
+					userSchemaByTable,
+					naming
 				);
 				const imports = generator.generateImports();
 				const importMatch = imports.match(/import\s*\{\s*([^}]+)\s*\}/);
@@ -488,7 +517,8 @@ export class DrizzleGenerator {
 				const generator = new DrizzleGenerator(
 					schema,
 					outputConfig.databaseType,
-					userSchemaByTable
+					userSchemaByTable,
+					naming
 				);
 				allSchemas.push(generator.generateTableDefinition());
 				allTypes.push(generator.generateExports());
@@ -573,7 +603,8 @@ ${allTypes.join('\n\n')}`;
 				const generator = new DrizzleGenerator(
 					schema,
 					outputConfig.databaseType,
-					userSchemaByTable
+					userSchemaByTable,
+					naming
 				);
 				const filePath = pathResolver.getOutputPath('drizzle', schema.name);
 				const content = generator.generate(filePath);
@@ -676,7 +707,7 @@ ${allTypes.join('\n\n')}`;
 			types.add('timestamp');
 		}
 
-		types.add('pgTable');
+		types.add(this.tableBuilder().split('.')[0]);
 		if (this.schema.config?.indexes?.length) {
 			types.add('index');
 			types.add('uniqueIndex');
@@ -693,6 +724,7 @@ ${allTypes.join('\n\n')}`;
 
 	private generateTableDefinition(): string {
 		const tableName = this.schema.name;
+		const dbTableName = this.dbTableName();
 		const columns = Object.entries(this.schema.fields)
 			.filter(([_, field]) => !field.get && !field.computed) // Exclude computed fields
 			.map(([name, field]) => this.generateColumnDefinition(name, field))
@@ -711,17 +743,17 @@ ${allTypes.join('\n\n')}`;
 			);
 			if (!hasCreatedAt) {
 				timestampColumns += `,
-  createdAt: timestamp('created_at').defaultNow().notNull()`;
+  createdAt: timestamp('${this.dbColumnName('createdAt')}').defaultNow().notNull()`;
 			}
 			if (!hasUpdatedAt) {
 				timestampColumns += `,
-  updatedAt: timestamp('updated_at').defaultNow().notNull()`;
+  updatedAt: timestamp('${this.dbColumnName('updatedAt')}').defaultNow().notNull()`;
 			}
 		}
 
 		if (this.schema.config?.softDeletes) {
 			timestampColumns += `,
-  deletedAt: timestamp('deleted_at')`;
+  deletedAt: timestamp('${this.dbColumnName('deletedAt')}')`;
 		}
 
 		let inlineIndexes = '';
@@ -743,7 +775,9 @@ ${allTypes.join('\n\n')}`;
 					where = index.where;
 				}
 
-				const indexName = customName || `${tableName}_${indexFields.join('_')}_idx`;
+				const indexName =
+					customName ||
+					`${dbTableName}_${indexFields.map((f) => this.dbColumnName(f)).join('_')}_idx`;
 				const fields = indexFields.map((field) => `t.${field}`).join(', ');
 				const whereClause = where ? `.where(${compileIndexWhere(where)})` : '';
 
@@ -757,12 +791,13 @@ ${allTypes.join('\n\n')}`;
 			inlineIndexes = `, (t) => [\n${indexDefs.join(',\n')}\n  ]`;
 		}
 
-		return `export const ${tableName} = pgTable('${tableName}', {
+		return `export const ${tableName} = ${this.tableBuilder()}('${dbTableName}', {
   ${columns}${timestampColumns}
 }${inlineIndexes});`;
 	}
 
 	private generateColumnDefinition(name: string, field: FieldDefinition): string {
+		const dbName = this.dbColumnName(name);
 		let columnDef = '';
 
 		switch (field.type) {
@@ -771,40 +806,40 @@ ${allTypes.join('\n\n')}`;
 			case 'password':
 			case 'url':
 			case 'slug':
-				columnDef = `text('${name}')`;
-				if (field.length) columnDef = `varchar('${name}', { length: ${field.length} })`;
+				columnDef = `text('${dbName}')`;
+				if (field.length) columnDef = `varchar('${dbName}', { length: ${field.length} })`;
 				break;
 			case 'integer':
-				columnDef = `integer('${name}')`;
+				columnDef = `integer('${dbName}')`;
 				break;
 			case 'serial':
-				columnDef = `serial('${name}')`;
+				columnDef = `serial('${dbName}')`;
 				break;
 			case 'boolean':
-				columnDef = `boolean('${name}')`;
+				columnDef = `boolean('${dbName}')`;
 				break;
 			case 'timestamptz':
-				columnDef = `timestamp('${name}', { withTimezone: true })`;
+				columnDef = `timestamp('${dbName}', { withTimezone: true })`;
 				break;
 			case 'date':
 			case 'timestamp':
 			case 'datetime':
 				columnDef = field.withTimezone
-					? `timestamp('${name}', { withTimezone: true })`
-					: `timestamp('${name}')`;
+					? `timestamp('${dbName}', { withTimezone: true })`
+					: `timestamp('${dbName}')`;
 				break;
 			case 'jsonb':
-				columnDef = `jsonb('${name}')`;
+				columnDef = `jsonb('${dbName}')`;
 				break;
 			case 'uuid':
-				columnDef = `uuid('${name}')`;
+				columnDef = `uuid('${dbName}')`;
 				break;
 			case 'json':
 			case 'richtext':
-				columnDef = `text('${name}')`; // Store richtext as text
+				columnDef = `text('${dbName}')`; // Store richtext as text
 				break;
 			case 'money':
-				columnDef = `decimal('${name}', { precision: 10, scale: 2 })`;
+				columnDef = `decimal('${dbName}', { precision: 10, scale: 2 })`;
 				break;
 			case 'reference':
 				if (field.target) {
@@ -823,22 +858,22 @@ ${allTypes.join('\n\n')}`;
 							);
 						}
 
-						columnDef = this.generateRefColumnDef(ref.pk.type, name);
+						columnDef = this.generateRefColumnDef(ref.pk.type, dbName);
 						columnDef += `.references(() => ${ref.exportName}.${ref.pk.property})`;
 					} catch (e) {
 						if (e instanceof AuthDiagnostic) throw e;
-						columnDef = `integer('${name}').references(() => /* targetSchema */ id)`;
+						columnDef = `integer('${dbName}').references(() => /* targetSchema */ id)`;
 					}
 				} else {
-					columnDef = `integer('${name}')`;
+					columnDef = `integer('${dbName}')`;
 				}
 				break;
 			default:
 				if (field.type.startsWith('enum:')) {
 					const enumValues = field.type.split(':')[1].split(',');
-					columnDef = `${name}Enum('${name}')`;
+					columnDef = `${name}Enum('${dbName}')`;
 				} else {
-					columnDef = `text('${name}')`;
+					columnDef = `text('${dbName}')`;
 				}
 		}
 
