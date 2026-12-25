@@ -71,7 +71,7 @@ import type { LibSQLDatabase } from 'drizzle-orm/libsql';
 // (or PostgresJsDatabase / MySql2Database depending on your resolved dialect)
 ```
 
-The `db` export is typed to match your resolved database dialect (`LibSQLDatabase` for SQLite/libsql, `PostgresJsDatabase` for Postgres, or `MySql2Database` for MySQL). Use it when you need raw Drizzle queries beyond what the model API provides.
+The `db` export is typed from the dialect resolved via `schema.generation.drizzle.dialect` / `DATABASE_URL` (falling back to `LibSQLDatabase` for SQLite/libsql, `PostgresJsDatabase` for Postgres, or `MySql2Database` for MySQL). Use it when you need raw Drizzle queries beyond what the model API provides.
 
 ---
 

@@ -18,11 +18,11 @@ omni-svelte automatically infers your database dialect from `DATABASE_URL` and f
 | `postgres://...`, `postgresql://...`                              | `pg`                | `postgres`                                 |
 | `mysql://...`                                                     | `mysql`             | `mysql2` (install with `pnpm add mysql2`)  |
 
-Resolution precedence is: **explicit config (`schema.generation.drizzle.dialect`) → `DATABASE_URL` inference → SQLite fallback**.
+Resolution precedence for **schema/codegen** is: **explicit config (`schema.generation.drizzle.dialect`) → `DATABASE_URL` inference → SQLite fallback**. For the **runtime connection**, `configureDatabase()` uses **`database.connection.dialect` → `DATABASE_URL` inference → SQLite fallback**.
 
-For remote libsql / Turso databases, set `DATABASE_AUTH_TOKEN` alongside your `libsql://` `DATABASE_URL`.
+For remote libsql / Turso databases, set `DATABASE_AUTH_TOKEN` alongside your `libsql://` `DATABASE_URL`. Bare file paths (`./dev.db`) and `sqlite:` URLs are automatically normalized to `file:` for `@libsql/client`.
 
-Enable explicitly in `vite.config.ts` if you want custom options:
+Enable the database integration in `vite.config.ts` (required even when using the default SQLite fallback):
 
 ```js
 omni: {
@@ -35,7 +35,7 @@ omni: {
 
 ### Dialect mismatch guard
 
-If the resolved dialect disagrees with your `DATABASE_URL`, existing generated schema files, or `.omni/auth-schema.ts`, omni-svelte logs a clear warning and **pauses auto-migrations** so it never silently pushes the wrong dialect's DDL. Run `omni doctor` to inspect the resolved dialect, source (`config` / `env` / `fallback`), masked URL, driver package, and any detected mismatches.
+If the resolved dialect disagrees with your `DATABASE_URL`, existing generated schema files, or `.omni/auth-schema.ts`, omni-svelte logs a clear warning and **pauses auto-migrations** so it never silently pushes the wrong dialect's DDL. Run `omni doctor` to inspect the resolved dialect, source (`config` / `env` / `fallback`), masked URL, driver package, and any detected mismatches (note: `omni doctor` reads `process.env.DATABASE_URL` directly without loading Vite config).
 
 ## Schema files
 
