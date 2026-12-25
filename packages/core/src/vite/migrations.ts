@@ -1,10 +1,16 @@
 import type { Plugin, ResolvedConfig } from 'vite';
 import type { OmniConfig } from '../config/types.js';
 import { resolve } from 'path';
-import { existsSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
+import { dirname } from 'path';
 import { pathToFileURL } from 'url';
-import { read, write_if_changed } from '../utils/filesystem.js';
 import { loadEnv } from 'vite';
+import { execa } from 'execa';
+import {
+	detectDialectMismatches,
+	maskDatabaseUrl,
+	resolveDatabaseConfig
+} from '../database/dialect.js';
 
 /**
  * Vite plugin for automatic database migrations
@@ -47,7 +53,7 @@ export function omniMigrationsPlugin(omniConfig: OmniConfig, root: string): Plug
 			}
 
 			try {
-				await runMigrations(root, migrationsConfig?.strategy || 'push', verbose);
+				await runMigrations(root, migrationsConfig?.strategy || 'push', verbose, omniConfig);
 				hasRun = true;
 			} catch (error) {
 				const errorMsg = error instanceof Error ? error.message : String(error);
@@ -73,20 +79,39 @@ export function omniMigrationsPlugin(omniConfig: OmniConfig, root: string): Plug
 }
 
 /**
- * Run database migrations using drizzle-kit
- * @param root - Project root directory
- * @param strategy - Migration strategy: 'push' (for dev) or 'migrate' (for prod)
- * @param verbose - Enable verbose logging
+ * Run database migrations using drizzle-kit (dialect-aware).
+ * - pg: uses drizzle-kit/api-postgres pushSchema
+ * - sqlite / mysql: invokes `drizzle-kit push --force` using the project's drizzle.config.ts
+ *   (because drizzle-kit 1.0.0-rc.6 only ships programmatic pushSchema for postgres).
  */
 async function runMigrations(
 	root: string,
 	strategy: 'push' | 'migrate',
-	verbose: boolean
+	verbose: boolean,
+	omniConfig?: OmniConfig
 ): Promise<void> {
-	// Check for DATABASE_URL
-	if (!process.env.DATABASE_URL) {
+	const explicitDialect = omniConfig?.schema?.generation?.drizzle?.dialect;
+	const resolved = resolveDatabaseConfig({ explicitDialect });
+
+	// For pg/mysql we need a URL to connect
+	if (resolved.dialect !== 'sqlite' && !resolved.url) {
 		if (verbose) {
-			console.log('⏭️  No DATABASE_URL configured, skipping migrations');
+			console.log(`⏭️  No DATABASE_URL configured for ${resolved.dialect}, skipping migrations`);
+		}
+		return;
+	}
+
+	// Pause auto-migrate if there is a dialect mismatch between config/env and schemas on disk
+	const schemaPath = omniConfig?.schema?.output?.drizzle?.path;
+	const mismatches = detectDialectMismatches({
+		root,
+		resolved,
+		explicitDialect,
+		schemaPath
+	});
+	if (mismatches.length > 0) {
+		for (const m of mismatches) {
+			console.warn(`⚠️  [omni-svelte] ${m.message}`);
 		}
 		return;
 	}
@@ -103,69 +128,87 @@ async function runMigrations(
 	if (verbose) {
 		console.log('🗄️  Running database migrations...');
 		console.log(
-			'   📍 Using DATABASE_URL:',
-			process.env.DATABASE_URL?.replace(/:[^:@]+@/, ':****@')
-		); // Hide password
+			`   📍 Database: ${resolved.dialect} (${resolved.source}) → ${maskDatabaseUrl(resolved.url)}`
+		);
 	}
 
+	if (resolved.dialect === 'sqlite') {
+		if (resolved.url.startsWith('file:')) {
+			const filePath = resolved.url.slice('file:'.length).split('?')[0];
+			if (filePath && filePath !== ':memory:') {
+				mkdirSync(dirname(resolve(root, filePath)), { recursive: true });
+			}
+		}
+		await execa('npx', ['drizzle-kit', 'push', '--force'], {
+			cwd: root,
+			env: { ...process.env, DATABASE_URL: resolved.url },
+			stdio: verbose ? 'inherit' : 'pipe'
+		});
+		if (verbose) {
+			console.log('   ✅ SQLite schema synchronized successfully');
+		}
+		return;
+	}
+
+	if (resolved.dialect === 'mysql') {
+		await execa('npx', ['drizzle-kit', 'push', '--force'], {
+			cwd: root,
+			env: { ...process.env, DATABASE_URL: resolved.url },
+			stdio: verbose ? 'inherit' : 'pipe'
+		});
+		if (verbose) {
+			console.log('   ✅ MySQL schema synchronized successfully');
+		}
+		return;
+	}
+
+	// PostgreSQL programmatic push via drizzle-kit/api-postgres
+	const drizzleKit = await import('drizzle-kit/api-postgres');
+	const { drizzle } = await import('drizzle-orm/postgres-js');
+	const postgres = (await import('postgres')).default;
+
+	const authSchemaModule = await import(pathToFileURL(authSchemaPath).href);
+	const schemaImports: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(authSchemaModule)) {
+		if (key !== 'default') {
+			schemaImports[key] = value;
+		}
+	}
+
+	if (verbose) {
+		console.log('   📊 Schema tables:', Object.keys(schemaImports).join(', '));
+	}
+
+	const client = postgres(resolved.url);
 	try {
-		// Dynamically import drizzle-kit and database dependencies
-		const drizzleKit = await import('drizzle-kit/api-postgres');
-		const { drizzle } = await import('drizzle-orm/postgres-js');
-		const postgres = (await import('postgres')).default;
-
-		// Import auth schema
-		const authSchemaModule = await import(pathToFileURL(authSchemaPath).href);
-		const schemaImports: Record<string, unknown> = {};
-		for (const [key, value] of Object.entries(authSchemaModule)) {
-			if (key !== 'default') {
-				schemaImports[key] = value;
-			}
-		}
-
-		if (verbose) {
-			console.log('   📊 Schema tables:', Object.keys(schemaImports).join(', '));
-		}
-
-		// Create postgres client and drizzle instance
-		// Note: drizzle instance needs schema for pushSchema to work correctly
-		const client = postgres(process.env.DATABASE_URL!);
-
-		// Test connection before proceeding
-		try {
-			await client`SELECT 1`;
-		} catch (connError: any) {
-			await client.end();
-			throw new Error(`Database connection failed: ${connError.message}`);
-		}
-
-		const db = drizzle(client, { schema: schemaImports }) as any;
-
-		if (verbose) {
-			console.log('   🚀 Pushing schema to database...');
-		}
-
-		// Call pushSchema with correct signature: (imports, drizzleInstance)
-		const result = await drizzleKit.pushSchema(schemaImports, db);
-
+		await client`SELECT 1`;
+	} catch (connError: any) {
 		await client.end();
+		throw new Error(`Database connection failed: ${connError.message}`);
+	}
 
-		if (result.hasDataLoss) {
-			if (verbose) {
-				console.warn('   ⚠️  Migration may result in data loss!');
-				result.warnings.forEach((w: string) => console.warn('      -', w));
-			}
-		}
+	const db = drizzle(client, { schema: schemaImports }) as any;
 
-		if (verbose && result.statementsToExecute?.length > 0) {
-			console.log('   ✅ Schema synchronized successfully');
-			console.log(`   📝 Executed ${result.statementsToExecute.length} statement(s)`);
-		} else if (verbose) {
-			console.log('   ✅ Schema already up to date');
+	if (verbose) {
+		console.log('   🚀 Pushing schema to database...');
+	}
+
+	const result = await drizzleKit.pushSchema(schemaImports, db);
+	await client.end();
+
+	if (result.hints?.length && verbose) {
+		for (const h of result.hints) {
+			console.warn('   ⚠️ ', h.hint);
 		}
-	} catch (error) {
-		// Re-throw to be handled by caller
-		throw error;
+	}
+
+	await result.apply();
+
+	if (verbose && result.sqlStatements?.length > 0) {
+		console.log('   ✅ Schema synchronized successfully');
+		console.log(`   📝 Executed ${result.sqlStatements.length} statement(s)`);
+	} else if (verbose) {
+		console.log('   ✅ Schema already up to date');
 	}
 }
 
