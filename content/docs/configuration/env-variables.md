@@ -59,4 +59,4 @@ GITHUB_CLIENT_SECRET=...
 
 ## Type safety
 
-OmniSvelte generates `src/omni-env.d.ts` which includes ambient declarations for these variables so `process.env.DATABASE_URL` is typed. For SvelteKit's `$env/static/private`, the standard `.svelte-kit/types` handle that automatically. Note that Sveltekit 3+ uses $app/env/*, so we will update this when we add support for SvelteKit 3
+omni-svelte generates `src/omni-env.d.ts` with ambient declarations so `process.env.DATABASE_URL` is typed on the server. In SvelteKit 3+, use `$app/env/*` for typed environment variables (instead of the removed `$env/*` modules).
