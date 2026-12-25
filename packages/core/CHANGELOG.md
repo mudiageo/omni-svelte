@@ -1,5 +1,21 @@
 # omni-svelte
 
+## 0.4.0-next.8
+
+### Minor Changes
+
+- feat: make query builder, migrations table, seeder truncate, and pivot tables dialect-agnostic ([#140](https://github.com/mudiageo/omni-svelte/pull/140))
+
+- feat: make generated `drizzle.config.ts` and Vite auto-migrations dialect-aware ([#139](https://github.com/mudiageo/omni-svelte/pull/139))
+
+- feat: propagate resolved database dialect in `vite/schema.ts` and scaffold dialect-appropriate `id` fields in `omni generate` ([#140](https://github.com/mudiageo/omni-svelte/pull/140))
+
+- feat: make omni-svelte database-agnostic (Postgres, MySQL, SQLite/libsql) with zero-config SQLite fallback ([#139](https://github.com/mudiageo/omni-svelte/pull/139))
+
+- feat: detect database dialect mismatches and report resolved dialect details in `omni doctor` ([#139](https://github.com/mudiageo/omni-svelte/pull/139))
+
+- feat: unify database dialect configuration under `database.dialect` while keeping `database.connection.dialect` and `schema.generation.drizzle.dialect` as fallback aliases ([#140](https://github.com/mudiageo/omni-svelte/pull/140))
+
 ## 0.4.0-next.7
 
 ### Patch Changes
