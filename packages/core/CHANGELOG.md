@@ -1,5 +1,13 @@
 # omni-svelte
 
+## 0.4.0-next.9
+
+### Minor Changes
+
+- breaking: stop re-exporting `.omni/auth-schema` from generated single-file Drizzle schemas; `drizzle.config.ts` is now the single registration point to prevent duplicate table and relation entries ([#146](https://github.com/mudiageo/omni-svelte/pull/146))
+
+- breaking: default SQL table and column identifiers to `snake_case` singular with a framework-wide `naming` config, and normalize auth registry keys to canonical camelCase singular (fixes `auth.twoFactor` naming drift) ([#143](https://github.com/mudiageo/omni-svelte/pull/143))
+
 ## 0.4.0-next.8
 
 ### Minor Changes
