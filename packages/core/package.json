@@ -176,15 +176,16 @@
 		"typescript": "^6.0.0",
 		"vite": "catalog:",
 		"vite-plugin-inspect": "^11.3.0",
+		"vite-plus": "catalog:",
 		"vitest": "catalog:",
 		"vitest-browser-svelte": "^2.0.2",
-		"zod": "^4.0.5",
-		"vite-plus": "catalog:"
+		"zod": "^4.0.5"
 	},
 	"dependencies": {
 		"@better-auth/api-key": "^1.7.31",
 		"@better-auth/drizzle-adapter": "^1.7.31",
 		"@clack/prompts": "^1.5.0",
+		"@libsql/client": "^0.18.0",
 		"@sveltejs/sv-utils": "^1.0.2",
 		"auth": "^1.7.31",
 		"better-auth": "^1.7.31",

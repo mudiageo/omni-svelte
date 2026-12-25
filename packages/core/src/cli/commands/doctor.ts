@@ -4,6 +4,12 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { detectPackageManager } from '../utils/package-manager.js';
 import { isSvelteKitProject, isOmniProject } from '../utils/project.js';
+import {
+	detectDialectMismatches,
+	getDriverPackageForDialect,
+	maskDatabaseUrl,
+	resolveDatabaseConfig
+} from '../../database/dialect.js';
 
 export interface DoctorCommandOptions {
 	cwd?: string;
@@ -66,13 +72,31 @@ export async function handleDoctorCommand(options: DoctorCommandOptions): Promis
 		}
 	];
 
-	// ── DATABASE_URL check ─────────────────────────────────────────────────
-	const dbUrlSet = !!process.env.DATABASE_URL;
+	// ── Database dialect & connection check ────────────────────────────────
+	const resolvedDb = resolveDatabaseConfig();
+	const driverPkg = getDriverPackageForDialect(resolvedDb.dialect);
 	checks.push({
-		label: 'DATABASE_URL env var',
-		ok: dbUrlSet,
-		hint: dbUrlSet ? undefined : 'DATABASE_URL is not set. Required for db commands.'
+		label: `Database: ${resolvedDb.dialect} (${resolvedDb.source}) → ${maskDatabaseUrl(resolvedDb.url || 'unset')}`,
+		ok: resolvedDb.dialect === 'sqlite' || !!resolvedDb.url,
+		hint:
+			resolvedDb.source === 'fallback'
+				? `Using zero-config SQLite fallback via ${driverPkg}. Set DATABASE_URL to switch to Postgres or MySQL.`
+				: resolvedDb.url
+					? `Driver: ${driverPkg}`
+					: `DATABASE_URL is required for ${resolvedDb.dialect}.`
 	});
+
+	const mismatches = detectDialectMismatches({
+		root: cwd,
+		resolved: resolvedDb
+	});
+	for (const mismatch of mismatches) {
+		checks.push({
+			label: `Dialect mismatch (${mismatch.location})`,
+			ok: false,
+			hint: mismatch.message
+		});
+	}
 
 	// ── omni-svelte version ────────────────────────────────────────────────
 	try {

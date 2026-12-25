@@ -1,6 +1,13 @@
-import { drizzle } from 'drizzle-orm/postgres-js';
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
+import {
+	getDriverPackageForDialect,
+	resolveDatabaseConfig,
+	type DatabaseDialect,
+	type ResolvedDatabaseConfig
+} from './dialect.js';
+
 try {
 	loadEnvFile();
 } catch (e: any) {
@@ -9,12 +16,15 @@ try {
 	}
 }
 
-export let database: PostgresJsDatabase = process.env.DATABASE_URL
-	? drizzle({ connection: { url: process.env.DATABASE_URL } })
-	: (null as any);
+export type AnyOmniDatabase = any;
+
+export let database: AnyOmniDatabase = null;
+export let activeDatabaseConfig: ResolvedDatabaseConfig | null = null;
 
 export interface DatabaseConnectionConfig {
 	url?: string; // Connection string takes priority
+	authToken?: string; // Optional auth token for remote libsql/Turso
+	dialect?: DatabaseDialect | 'postgresql';
 	host?: string;
 	port?: number;
 	database?: string;
@@ -22,31 +32,87 @@ export interface DatabaseConnectionConfig {
 	password?: string;
 	ssl?: boolean;
 }
+
 export interface DatabaseConfig {
 	enabled: boolean;
 	connection: DatabaseConnectionConfig;
 	schema: any;
 }
 
-export function configureDatabase(config: DatabaseConfig) {
-	const url = config?.connection?.url || process.env.DATABASE_URL;
-	let connectionOpts = {};
+function ensureLocalSqliteDir(url: string): void {
+	if (!url.startsWith('file:')) return;
+	const filePath = url.slice('file:'.length).split('?')[0];
+	if (!filePath || filePath === ':memory:') return;
+	const absDir = dirname(resolve(process.cwd(), filePath));
+	mkdirSync(absDir, { recursive: true });
+}
 
-	if (url) {
-		connectionOpts = { url };
-	} else {
-		// Fall back to individual parameters
-		if (
-			!config?.connection?.host ||
-			!config?.connection?.database ||
-			!config?.connection?.username
-		) {
-			throw new Error(
-				'Either provide a DATABASE_URL or all required connection parameters (host, database, username)'
-			);
+function isMissingModuleError(err: unknown): boolean {
+	const code = (err as any)?.code;
+	const msg = err instanceof Error ? err.message : String(err);
+	return (
+		code === 'ERR_MODULE_NOT_FOUND' ||
+		code === 'MODULE_NOT_FOUND' ||
+		msg.includes('Cannot find package') ||
+		msg.includes('Cannot find module')
+	);
+}
+
+async function createDrizzleInstance(
+	resolved: ResolvedDatabaseConfig,
+	schema?: any,
+	pgObjectOpts?: Record<string, any>
+): Promise<AnyOmniDatabase> {
+	const driverPkg = getDriverPackageForDialect(resolved.dialect);
+
+	try {
+		if (resolved.dialect === 'sqlite') {
+			ensureLocalSqliteDir(resolved.url);
+			const { createClient } = await import('@libsql/client');
+			const { drizzle } = await import('drizzle-orm/libsql');
+			const client = createClient({
+				url: resolved.url,
+				...(resolved.authToken ? { authToken: resolved.authToken } : {})
+			});
+			return drizzle(client, { schema });
 		}
 
-		connectionOpts = {
+		if (resolved.dialect === 'mysql') {
+			const mysql2 = await import('mysql2/promise');
+			const { drizzle } = await import('drizzle-orm/mysql2');
+			const pool = mysql2.createPool(resolved.url);
+			return drizzle(pool, { schema, mode: 'default' });
+		}
+
+		// PostgreSQL (default explicit server DB)
+		const { drizzle } = await import('drizzle-orm/postgres-js');
+		const connection = pgObjectOpts ?? { url: resolved.url };
+		return drizzle({ connection, schema });
+	} catch (err) {
+		if (isMissingModuleError(err)) {
+			throw new Error(
+				`[omni-svelte] Missing database driver "${driverPkg}" for dialect "${resolved.dialect}". ` +
+					`Install it with: pnpm add ${driverPkg}`
+			);
+		}
+		throw err;
+	}
+}
+
+export async function configureDatabase(config: DatabaseConfig) {
+	const url = config?.connection?.url || process.env.DATABASE_URL;
+	const hasPgFields =
+		!!config?.connection?.host && !!config?.connection?.database && !!config?.connection?.username;
+
+	const resolved = resolveDatabaseConfig({
+		explicitDialect: config?.connection?.dialect,
+		url: url || undefined,
+		authToken: config?.connection?.authToken
+	});
+
+	let pgObjectOpts: Record<string, any> | undefined;
+	if (!url && hasPgFields) {
+		pgObjectOpts = {
 			host: config.connection.host,
 			port: config.connection.port || 5432,
 			database: config.connection.database,
@@ -56,7 +122,8 @@ export function configureDatabase(config: DatabaseConfig) {
 		};
 	}
 
-	database = drizzle({ connection: connectionOpts, schema: config?.schema });
+	activeDatabaseConfig = resolved;
+	database = await createDrizzleInstance(resolved, config?.schema, pgObjectOpts);
 	return database;
 }
 
@@ -64,9 +131,31 @@ export function setDatabase(db: any) {
 	database = db;
 }
 
-export function getDatabase(): PostgresJsDatabase {
+export function getDatabase(): AnyOmniDatabase {
 	if (!database) {
 		throw new Error('Database not initialized. Call configureDatabase() first.');
 	}
 	return database;
 }
+
+export {
+	resolveDatabaseConfig,
+	inferDialectFromUrl,
+	normalizeDialect,
+	toDrizzleConfigDialect,
+	getDatabaseAmbientType,
+	getDriverPackageForDialect,
+	detectDialectFromSchemaContent,
+	detectDialectMismatches,
+	maskDatabaseUrl,
+	DEFAULT_SQLITE_PATH,
+	DEFAULT_SQLITE_URL
+} from './dialect.js';
+export type {
+	DatabaseDialect,
+	DrizzleConfigDialect,
+	DialectSource,
+	ResolvedDatabaseConfig,
+	ResolveDatabaseOptions,
+	DialectMismatch
+} from './dialect.js';
