@@ -2,4 +2,4 @@
 'omni-svelte': minor
 ---
 
-feat: make database migrations table, seeder truncate, and dynamic pivot tables dialect-agnostic (and add missing `sql` import in `seeder.ts`)
+feat: make query builder, migrations table, seeder truncate, and pivot tables dialect-agnostic

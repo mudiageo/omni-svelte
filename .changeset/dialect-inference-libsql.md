@@ -2,4 +2,4 @@
 'omni-svelte': minor
 ---
 
-feat: infer database dialect from DATABASE_URL with zero-config libsql SQLite fallback and dialect-aware `$db` ambient types
+feat: make omni-svelte database-agnostic (Postgres, MySQL, SQLite/libsql) with zero-config SQLite fallback
