@@ -4,6 +4,11 @@
 	"changesets": [
 		"closed-auth",
 		"db-sdk-exit-guard",
+		"dialect-agnostic-runtime-helpers",
+		"dialect-aware-config-migrations",
+		"dialect-aware-schema-scaffolding",
+		"dialect-inference-libsql",
+		"dialect-mismatch-guard-doctor",
 		"drizzle-cli-sdk",
 		"fix-api-key-plugin-import",
 		"fix-auth-client-plugins",
@@ -19,6 +24,7 @@
 		"restore-db-sdk-output",
 		"schema-partial-indexes",
 		"schema-primitives",
+		"unify-database-dialect",
 		"update-glob",
 		"upgrade-better-auth-1-7",
 		"use-auth-api-schema-generator"
