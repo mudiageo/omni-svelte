@@ -94,6 +94,11 @@ export default defineConfig({
 				parsing: {
 					strategy: 'ast'
 				},
+				generation: {
+					drizzle: {
+						dialect: 'postgresql'
+					}
+				},
 				dev: {
 					watch: true,
 					hotReload: true,
