@@ -366,7 +366,7 @@ describe('Schema System', () => {
 			expect(() => generator.generate()).toThrowError(/\[AUTH007\]/);
 		});
 
-		it('should re-export auth tables in generateFiles when auth references are present', async () => {
+		it('should import referenced auth tables in generateFiles without re-exporting', async () => {
 			const authRegistry = {
 				dialect: 'pg' as const,
 				schemas: introspectAuthModule(pgFixture, { dialect: 'pg', usePlural: false }),
@@ -389,9 +389,9 @@ describe('Schema System', () => {
 			});
 
 			expect(outputs).toHaveLength(1);
-			expect(outputs[0].content).toContain("export * from '");
-			expect(outputs[0].content).toContain(".omni/auth-schema';");
+			expect(outputs[0].content).not.toContain("export * from '");
 			expect(outputs[0].content).toContain("import { user } from '");
+			expect(outputs[0].content).toContain(".omni/auth-schema';");
 		});
 
 		it('should emit direct auth import in per-schema format without export *', async () => {
