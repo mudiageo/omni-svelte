@@ -388,10 +388,14 @@ export async function generateAllSchemas(
 	// Initialize generators for batch processing
 	// Generate Drizzle schemas
 	if (config.output?.drizzle && schemasToProcess.length > 0) {
+		const resolvedDb = resolveDatabaseConfig({
+			explicitDialect: config.generation?.drizzle?.dialect
+		});
 		const drizzleGenerator = new DrizzleGenerator(schemasToProcess[0]); // Initialize with first schema
 		const drizzleOutputs = await drizzleGenerator.generateFiles(schemasToProcess, {
 			...config.output.drizzle,
-			dialect: config.generation?.drizzle?.dialect ?? resolveDatabaseConfig().drizzleDialect,
+			databaseType: resolvedDb.dialect,
+			dialect: resolvedDb.drizzleDialect,
 			drizzle: config.output.drizzle,
 			zod: config.output.zod,
 			model: config.output.model

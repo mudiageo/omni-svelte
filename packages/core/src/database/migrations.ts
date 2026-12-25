@@ -86,8 +86,9 @@ export class MigrationRunner {
 
 	private async createMigrationsTable() {
 		const db = getDatabase();
+		const { activeDatabaseConfig } = await import('./database.js');
 		const { resolveDatabaseConfig } = await import('./dialect.js');
-		const { dialect } = resolveDatabaseConfig();
+		const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
 
 		if (dialect === 'sqlite') {
 			await db.run(sql`

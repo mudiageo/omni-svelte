@@ -218,8 +218,9 @@ export class RelationshipLoader {
 				pivotTable = pivotModel.table;
 			} else {
 				// Create a dynamic pivot table object matching the active dialect
+				const { activeDatabaseConfig } = await import('./database.js');
 				const { resolveDatabaseConfig } = await import('./dialect.js');
-				const { dialect } = resolveDatabaseConfig();
+				const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
 				if (dialect === 'sqlite') {
 					const { sqliteTable, text } = await import('drizzle-orm/sqlite-core');
 					pivotTable = sqliteTable(pivotTable, {

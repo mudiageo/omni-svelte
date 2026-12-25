@@ -144,7 +144,7 @@ async function generateSchema(
 	const idLine =
 		dialect === 'pg'
 			? `\tid: field.uuid().primaryKey().defaultRandom(),`
-			: `\tid: field.text().primaryKey(),`;
+			: `\tid: field.string().primaryKey(),`;
 
 	const content = `import { defineSchema, field } from '${'omni-svelte'}/schema';
 

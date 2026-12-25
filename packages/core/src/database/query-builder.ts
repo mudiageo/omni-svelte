@@ -27,6 +27,8 @@ import {
 import { getDatabase } from './database.js';
 import { RelationshipLoader } from './relationships.js';
 import type { Model, ReadonlyModel } from './model.js';
+import type { PgTable } from 'drizzle-orm/pg-core';
+import { activeDatabaseConfig } from './database.js';
 import { resolveDatabaseConfig } from './dialect.js';
 
 export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
@@ -58,7 +60,7 @@ export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
 
 	json(column: string, path: string, operator?: string, value?: any) {
 		const tableColumn = (this.modelClass.table as any)[column];
-		const { dialect } = resolveDatabaseConfig();
+		const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
 		const jsonPath =
 			dialect === 'sqlite'
 				? sql`json_extract(${tableColumn}, ${'$.' + path})`
@@ -76,11 +78,13 @@ export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
 
 	jsonContains(column: string, value: any) {
 		const tableColumn = (this.modelClass.table as any)[column];
-		const { dialect } = resolveDatabaseConfig();
+		const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
 		const serialized = JSON.stringify(value);
 		const expr =
 			dialect === 'sqlite'
-				? sql`instr(${tableColumn}, ${serialized}) > 0`
+				? Array.isArray(value)
+					? sql`NOT EXISTS (SELECT 1 FROM json_each(${serialized}) AS needle WHERE NOT EXISTS (SELECT 1 FROM json_each(${tableColumn}) AS hay WHERE hay.value = needle.value))`
+					: sql`EXISTS (SELECT 1 FROM json_each(${tableColumn}) WHERE value = ${value})`
 				: dialect === 'mysql'
 					? sql`JSON_CONTAINS(${tableColumn}, ${serialized})`
 					: sql`${tableColumn} @> ${serialized}`;
@@ -90,7 +94,7 @@ export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
 
 	jsonLength(column: string, operator: string, value: number) {
 		const tableColumn = (this.modelClass.table as any)[column];
-		const { dialect } = resolveDatabaseConfig();
+		const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
 		const lengthExpr =
 			dialect === 'mysql'
 				? sql`JSON_LENGTH(${tableColumn})`
@@ -520,7 +524,7 @@ export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
 			case 'like':
 				return like(tableColumn, value);
 			case 'ilike': {
-				const { dialect } = resolveDatabaseConfig();
+				const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
 				if (dialect === 'pg') {
 					return ilike(tableColumn, value);
 				}

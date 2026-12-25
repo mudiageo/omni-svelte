@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { getDatabase } from './database.js';
+import { activeDatabaseConfig, getDatabase } from './database.js';
 import { resolveDatabaseConfig } from './dialect.js';
 
 export abstract class Seeder {
@@ -16,7 +16,7 @@ export abstract class Seeder {
 
 	protected async truncate(tables: string[]) {
 		const db = getDatabase();
-		const { dialect } = resolveDatabaseConfig();
+		const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
 
 		for (const table of tables) {
 			if (dialect === 'sqlite') {
