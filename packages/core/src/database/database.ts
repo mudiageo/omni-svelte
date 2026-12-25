@@ -24,6 +24,7 @@ export let activeDatabaseConfig: ResolvedDatabaseConfig | null = null;
 export interface DatabaseConnectionConfig {
 	url?: string; // Connection string takes priority
 	authToken?: string; // Optional auth token for remote libsql/Turso
+	/** Optional override. Prefer `database.dialect` for single-database apps. */
 	dialect?: DatabaseDialect | 'postgresql';
 	host?: string;
 	port?: number;
