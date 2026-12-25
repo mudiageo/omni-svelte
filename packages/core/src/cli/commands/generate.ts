@@ -139,6 +139,14 @@ async function generateSchema(
 
 	assertWithinDir(targetFile, targetDir);
 
+	const { loadEnv } = await import('vite');
+	const mode = process.env.NODE_ENV || 'development';
+	const loadedEnv = loadEnv(mode, cwd, '');
+	for (const [key, value] of Object.entries(loadedEnv)) {
+		if (process.env[key] === undefined) {
+			process.env[key] = value;
+		}
+	}
 	const { resolveDatabaseConfig } = await import('../../database/dialect.js');
 	const { dialect } = resolveDatabaseConfig();
 	const idLine =
