@@ -139,10 +139,17 @@ async function generateSchema(
 
 	assertWithinDir(targetFile, targetDir);
 
+	const { resolveDatabaseConfig } = await import('../../database/dialect.js');
+	const { dialect } = resolveDatabaseConfig();
+	const idLine =
+		dialect === 'pg'
+			? `\tid: field.uuid().primaryKey().defaultRandom(),`
+			: `\tid: field.text().primaryKey(),`;
+
 	const content = `import { defineSchema, field } from '${'omni-svelte'}/schema';
 
 export default defineSchema('${tableName}', {
-\tid: field.uuid().primaryKey().defaultRandom(),
+${idLine}
 \t// Add your fields here
 });
 `;
