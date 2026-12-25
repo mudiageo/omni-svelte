@@ -86,6 +86,32 @@ export class MigrationRunner {
 
 	private async createMigrationsTable() {
 		const db = getDatabase();
+		const { activeDatabaseConfig } = await import('./database.js');
+		const { resolveDatabaseConfig } = await import('./dialect.js');
+		const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
+
+		if (dialect === 'sqlite') {
+			await db.run(sql`
+      CREATE TABLE IF NOT EXISTS migrations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        executed_at TEXT DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+			return;
+		}
+
+		if (dialect === 'mysql') {
+			await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS migrations (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(255) NOT NULL,
+        executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+			return;
+		}
+
 		await db.execute(sql`
       CREATE TABLE IF NOT EXISTS migrations (
         id SERIAL PRIMARY KEY,

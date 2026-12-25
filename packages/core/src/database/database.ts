@@ -24,6 +24,7 @@ export let activeDatabaseConfig: ResolvedDatabaseConfig | null = null;
 export interface DatabaseConnectionConfig {
 	url?: string; // Connection string takes priority
 	authToken?: string; // Optional auth token for remote libsql/Turso
+	/** Optional override. Prefer `database.dialect` for single-database apps. */
 	dialect?: DatabaseDialect | 'postgresql';
 	host?: string;
 	port?: number;
@@ -35,6 +36,8 @@ export interface DatabaseConnectionConfig {
 
 export interface DatabaseConfig {
 	enabled: boolean;
+	/** Unified database dialect (optional; inferred from DATABASE_URL or defaults to SQLite). */
+	dialect?: DatabaseDialect | 'postgresql';
 	connection: DatabaseConnectionConfig;
 	schema: any;
 }
@@ -58,6 +61,20 @@ function isMissingModuleError(err: unknown): boolean {
 	);
 }
 
+function normalizeLibsqlUrl(url: string): string {
+	const trimmed = url.trim();
+	if (trimmed === ':memory:' || trimmed.startsWith('file:') || trimmed.startsWith('libsql://')) {
+		return trimmed;
+	}
+	if (trimmed.startsWith('sqlite:') && !trimmed.includes('://')) {
+		return `file:${trimmed.slice('sqlite:'.length)}`;
+	}
+	if (/\.(sqlite|sqlite3|db)(\?.*)?$/i.test(trimmed)) {
+		return `file:${trimmed}`;
+	}
+	return trimmed;
+}
+
 async function createDrizzleInstance(
 	resolved: ResolvedDatabaseConfig,
 	schema?: any,
@@ -67,11 +84,12 @@ async function createDrizzleInstance(
 
 	try {
 		if (resolved.dialect === 'sqlite') {
-			ensureLocalSqliteDir(resolved.url);
+			const libsqlUrl = normalizeLibsqlUrl(resolved.url);
+			ensureLocalSqliteDir(libsqlUrl);
 			const { createClient } = await import('@libsql/client');
 			const { drizzle } = await import('drizzle-orm/libsql');
 			const client = createClient({
-				url: resolved.url,
+				url: libsqlUrl,
 				...(resolved.authToken ? { authToken: resolved.authToken } : {})
 			});
 			return drizzle(client, { schema });
@@ -105,7 +123,7 @@ export async function configureDatabase(config: DatabaseConfig) {
 		!!config?.connection?.host && !!config?.connection?.database && !!config?.connection?.username;
 
 	const resolved = resolveDatabaseConfig({
-		explicitDialect: config?.connection?.dialect,
+		explicitDialect: config?.dialect ?? config?.connection?.dialect,
 		url: url || undefined,
 		authToken: config?.connection?.authToken
 	});

@@ -13,6 +13,7 @@ import { ParserFactory } from '../schema/parser.js';
 import { writeFile, mkdir } from 'fs/promises';
 import { dirname } from 'path';
 import { syncAuthSchemas } from '../runtime/auth/auth-sync.js';
+import { resolveDatabaseConfig } from '../database/dialect.js';
 import { getAuthRegistry, renderSchemaDts } from '../runtime/auth/registry.js';
 import { checkAuthShadowing } from '../schema/auth-reference.js';
 import {
@@ -238,7 +239,9 @@ function mergeWithDefaults(userConfig: UserSchemaConfig): SchemaConfig {
 				...userConfig.generation?.typescript
 			},
 			drizzle: {
-				dialect: 'postgresql',
+				dialect: resolveDatabaseConfig({
+					explicitDialect: userConfig.generation?.drizzle?.dialect
+				}).drizzleDialect,
 				relations: true,
 				indexes: true,
 				...userConfig.generation?.drizzle
@@ -385,9 +388,14 @@ export async function generateAllSchemas(
 	// Initialize generators for batch processing
 	// Generate Drizzle schemas
 	if (config.output?.drizzle && schemasToProcess.length > 0) {
+		const resolvedDb = resolveDatabaseConfig({
+			explicitDialect: config.generation?.drizzle?.dialect
+		});
 		const drizzleGenerator = new DrizzleGenerator(schemasToProcess[0]); // Initialize with first schema
 		const drizzleOutputs = await drizzleGenerator.generateFiles(schemasToProcess, {
 			...config.output.drizzle,
+			databaseType: resolvedDb.dialect,
+			dialect: resolvedDb.drizzleDialect,
 			drizzle: config.output.drizzle,
 			zod: config.output.zod,
 			model: config.output.model

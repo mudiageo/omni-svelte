@@ -90,7 +90,10 @@ async function runMigrations(
 	verbose: boolean,
 	omniConfig?: OmniConfig
 ): Promise<void> {
-	const explicitDialect = omniConfig?.schema?.generation?.drizzle?.dialect;
+	const explicitDialect =
+		omniConfig?.database?.dialect ??
+		omniConfig?.schema?.generation?.drizzle?.dialect ??
+		omniConfig?.database?.connection?.dialect;
 	const resolved = resolveDatabaseConfig({ explicitDialect });
 
 	// For pg/mysql we need a URL to connect

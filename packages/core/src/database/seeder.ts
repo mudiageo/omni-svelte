@@ -1,4 +1,6 @@
-import { getDatabase } from './database.js';
+import { sql } from 'drizzle-orm';
+import { activeDatabaseConfig, getDatabase } from './database.js';
+import { resolveDatabaseConfig } from './dialect.js';
 
 export abstract class Seeder {
 	abstract run(): Promise<void>;
@@ -14,9 +16,16 @@ export abstract class Seeder {
 
 	protected async truncate(tables: string[]) {
 		const db = getDatabase();
+		const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
 
 		for (const table of tables) {
-			await db.execute(sql`TRUNCATE TABLE ${sql.identifier(table)} RESTART IDENTITY CASCADE`);
+			if (dialect === 'sqlite') {
+				await db.run(sql`DELETE FROM ${sql.identifier(table)}`);
+			} else if (dialect === 'mysql') {
+				await db.execute(sql`TRUNCATE TABLE ${sql.identifier(table)}`);
+			} else {
+				await db.execute(sql`TRUNCATE TABLE ${sql.identifier(table)} RESTART IDENTITY CASCADE`);
+			}
 		}
 	}
 }

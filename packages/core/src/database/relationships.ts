@@ -217,17 +217,34 @@ export class RelationshipLoader {
 			if (pivotModel) {
 				pivotTable = pivotModel.table;
 			} else {
-				// Create a dynamic table object for Drizzle
-				const { pgTable, customType } = await import('drizzle-orm/pg-core');
-				const dynamicType = customType<{ data: any }>({
-					dataType() {
-						return 'text';
-					}
-				});
-				pivotTable = pgTable(pivotTable, {
-					[relationship.foreignPivotKey]: dynamicType(relationship.foreignPivotKey),
-					[relationship.relatedPivotKey]: dynamicType(relationship.relatedPivotKey)
-				});
+				// Create a dynamic pivot table object matching the active dialect
+				const { activeDatabaseConfig } = await import('./database.js');
+				const { resolveDatabaseConfig } = await import('./dialect.js');
+				const dialect = activeDatabaseConfig?.dialect ?? resolveDatabaseConfig().dialect;
+				if (dialect === 'sqlite') {
+					const { sqliteTable, text } = await import('drizzle-orm/sqlite-core');
+					pivotTable = sqliteTable(pivotTable, {
+						[relationship.foreignPivotKey]: text(relationship.foreignPivotKey),
+						[relationship.relatedPivotKey]: text(relationship.relatedPivotKey)
+					});
+				} else if (dialect === 'mysql') {
+					const { mysqlTable, varchar } = await import('drizzle-orm/mysql-core');
+					pivotTable = mysqlTable(pivotTable, {
+						[relationship.foreignPivotKey]: varchar(relationship.foreignPivotKey, { length: 255 }),
+						[relationship.relatedPivotKey]: varchar(relationship.relatedPivotKey, { length: 255 })
+					});
+				} else {
+					const { pgTable, customType } = await import('drizzle-orm/pg-core');
+					const dynamicType = customType<{ data: any }>({
+						dataType() {
+							return 'text';
+						}
+					});
+					pivotTable = pgTable(pivotTable, {
+						[relationship.foreignPivotKey]: dynamicType(relationship.foreignPivotKey),
+						[relationship.relatedPivotKey]: dynamicType(relationship.relatedPivotKey)
+					});
+				}
 			}
 			// Cache it back on the relationship for future calls
 			relationship.pivotTable = pivotTable;
