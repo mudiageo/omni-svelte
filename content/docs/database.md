@@ -9,7 +9,20 @@ omni-svelte wraps [Drizzle ORM](https://orm.drizzle.team) and extends it with au
 
 ## Setup
 
-Enable in `vite.config.ts`:
+omni-svelte automatically infers your database dialect from `DATABASE_URL` and falls back to a zero-config local SQLite database (`file:./.omni/local.db` via `@libsql/client`) when no URL is set:
+
+| `DATABASE_URL`                                                    | Dialect             | Driver                                     |
+| ----------------------------------------------------------------- | ------------------- | ------------------------------------------ |
+| _(unset)_                                                         | `sqlite` (fallback) | `@libsql/client` (`file:./.omni/local.db`) |
+| `file:./dev.db`, `sqlite:...`, `libsql://...`, `*.db`, `*.sqlite` | `sqlite`            | `@libsql/client`                           |
+| `postgres://...`, `postgresql://...`                              | `pg`                | `postgres`                                 |
+| `mysql://...`                                                     | `mysql`             | `mysql2` (install with `pnpm add mysql2`)  |
+
+Resolution precedence is: **explicit config (`schema.generation.drizzle.dialect`) → `DATABASE_URL` inference → SQLite fallback**.
+
+For remote libsql / Turso databases, set `DATABASE_AUTH_TOKEN` alongside your `libsql://` `DATABASE_URL`.
+
+Enable explicitly in `vite.config.ts` if you want custom options:
 
 ```js
 omni: {
@@ -19,6 +32,10 @@ omni: {
   }
 }
 ```
+
+### Dialect mismatch guard
+
+If the resolved dialect disagrees with your `DATABASE_URL`, existing generated schema files, or `.omni/auth-schema.ts`, omni-svelte logs a clear warning and **pauses auto-migrations** so it never silently pushes the wrong dialect's DDL. Run `omni doctor` to inspect the resolved dialect, source (`config` / `env` / `fallback`), masked URL, driver package, and any detected mismatches.
 
 ## Schema files
 
