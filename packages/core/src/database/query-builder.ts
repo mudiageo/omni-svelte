@@ -27,7 +27,7 @@ import {
 import { getDatabase } from './database.js';
 import { RelationshipLoader } from './relationships.js';
 import type { Model, ReadonlyModel } from './model.js';
-import type { PgTable, PgColumn } from 'drizzle-orm/pg-core';
+import { resolveDatabaseConfig } from './dialect.js';
 
 export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
 	private modelClass: T;
@@ -58,7 +58,13 @@ export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
 
 	json(column: string, path: string, operator?: string, value?: any) {
 		const tableColumn = (this.modelClass.table as any)[column];
-		const jsonPath = sql`${tableColumn}->>${path}`;
+		const { dialect } = resolveDatabaseConfig();
+		const jsonPath =
+			dialect === 'sqlite'
+				? sql`json_extract(${tableColumn}, ${'$.' + path})`
+				: dialect === 'mysql'
+					? sql`JSON_UNQUOTE(JSON_EXTRACT(${tableColumn}, ${'$.' + path}))`
+					: sql`${tableColumn}->>${path}`;
 
 		if (operator && value !== undefined) {
 			const condition = this.buildCondition(jsonPath as any, operator, value);
@@ -70,17 +76,26 @@ export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
 
 	jsonContains(column: string, value: any) {
 		const tableColumn = (this.modelClass.table as any)[column];
-		this.queryBuilder = this.queryBuilder.where(sql`${tableColumn} @> ${JSON.stringify(value)}`);
+		const { dialect } = resolveDatabaseConfig();
+		const serialized = JSON.stringify(value);
+		const expr =
+			dialect === 'sqlite'
+				? sql`instr(${tableColumn}, ${serialized}) > 0`
+				: dialect === 'mysql'
+					? sql`JSON_CONTAINS(${tableColumn}, ${serialized})`
+					: sql`${tableColumn} @> ${serialized}`;
+		this.queryBuilder = this.queryBuilder.where(expr);
 		return this;
 	}
 
 	jsonLength(column: string, operator: string, value: number) {
 		const tableColumn = (this.modelClass.table as any)[column];
-		const condition = this.buildCondition(
-			sql`json_array_length(${tableColumn})` as any,
-			operator,
-			value
-		);
+		const { dialect } = resolveDatabaseConfig();
+		const lengthExpr =
+			dialect === 'mysql'
+				? sql`JSON_LENGTH(${tableColumn})`
+				: sql`json_array_length(${tableColumn})`;
+		const condition = this.buildCondition(lengthExpr as any, operator, value);
 		this.queryBuilder = this.queryBuilder.where(condition);
 		return this;
 	}
@@ -504,8 +519,13 @@ export class QueryBuilder<T extends typeof ReadonlyModel = typeof Model> {
 				return lte(tableColumn, value);
 			case 'like':
 				return like(tableColumn, value);
-			case 'ilike':
-				return ilike(tableColumn, value);
+			case 'ilike': {
+				const { dialect } = resolveDatabaseConfig();
+				if (dialect === 'pg') {
+					return ilike(tableColumn, value);
+				}
+				return sql`LOWER(${tableColumn}) LIKE LOWER(${value})`;
+			}
 			default:
 				return eq(tableColumn, value);
 		}
