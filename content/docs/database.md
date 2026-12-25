@@ -18,7 +18,7 @@ omni-svelte automatically infers your database dialect from `DATABASE_URL` and f
 | `postgres://...`, `postgresql://...`                              | `pg`                | `postgres`                                 |
 | `mysql://...`                                                     | `mysql`             | `mysql2` (install with `pnpm add mysql2`)  |
 
-Resolution precedence for **schema/codegen** is: **explicit config (`schema.generation.drizzle.dialect`) → `DATABASE_URL` inference → SQLite fallback**. For the **runtime connection**, `configureDatabase()` uses **`database.connection.dialect` → `DATABASE_URL` inference → SQLite fallback**.
+Resolution precedence is: **unified config (`database.dialect`) → legacy aliases (`schema.generation.drizzle.dialect` / `database.connection.dialect`) → `DATABASE_URL` inference → SQLite fallback**.
 
 For remote libsql / Turso databases, set `DATABASE_AUTH_TOKEN` alongside your `libsql://` `DATABASE_URL`. Bare file paths (`./dev.db`) and `sqlite:` URLs are automatically normalized to `file:` for `@libsql/client`.
 

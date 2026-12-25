@@ -379,7 +379,10 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 		const zodIndex = zodFormat === 'single-file' ? zodAlias : `${zodAlias}/index`;
 
 		const resolvedDb = resolveDatabaseConfig({
-			explicitDialect: omniConfig?.schema?.generation?.drizzle?.dialect
+			explicitDialect:
+				omniConfig?.database?.dialect ??
+				omniConfig?.schema?.generation?.drizzle?.dialect ??
+				omniConfig?.database?.connection?.dialect
 		});
 		const dbType = getDatabaseAmbientType(resolvedDb.dialect);
 
@@ -534,7 +537,10 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 
 function resolveAuthDialect(omniConfig: OmniConfig): 'pg' | 'mysql' | 'sqlite' {
 	return resolveDatabaseConfig({
-		explicitDialect: omniConfig.schema?.generation?.drizzle?.dialect
+		explicitDialect:
+			omniConfig.database?.dialect ??
+			omniConfig.schema?.generation?.drizzle?.dialect ??
+			omniConfig.database?.connection?.dialect
 	}).dialect;
 }
 

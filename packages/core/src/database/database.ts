@@ -35,6 +35,8 @@ export interface DatabaseConnectionConfig {
 
 export interface DatabaseConfig {
 	enabled: boolean;
+	/** Unified database dialect (optional; inferred from DATABASE_URL or defaults to SQLite). */
+	dialect?: DatabaseDialect | 'postgresql';
 	connection: DatabaseConnectionConfig;
 	schema: any;
 }
@@ -120,7 +122,7 @@ export async function configureDatabase(config: DatabaseConfig) {
 		!!config?.connection?.host && !!config?.connection?.database && !!config?.connection?.username;
 
 	const resolved = resolveDatabaseConfig({
-		explicitDialect: config?.connection?.dialect,
+		explicitDialect: config?.dialect ?? config?.connection?.dialect,
 		url: url || undefined,
 		authToken: config?.connection?.authToken
 	});
