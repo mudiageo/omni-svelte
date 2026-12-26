@@ -137,6 +137,10 @@ omni db migrate
 omni db migrate --db-url=postgres://...   # override DATABASE_URL
 ```
 
+### `omni db push` and `omni db generate`
+
+`omni db push` syncs your schema directly with the database. `omni db generate` writes a migration file from schema changes. In an interactive terminal, both hand off to Drizzle Kit's own prompts when renames or data-loss confirmations are needed; in non-interactive runs, unresolved tables and columns are listed in the error so you can rerun in a TTY or pass confirmation flags explicitly.
+
 ### `omni db rollback`
 
 Roll back the last batch of migrations (manual guidance):

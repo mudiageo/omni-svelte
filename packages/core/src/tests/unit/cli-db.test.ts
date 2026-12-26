@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
 
 const {
 	runPackageExecMock,
@@ -11,6 +12,7 @@ const {
 	sdkGenerateMock,
 	sdkCheckMock,
 	sdkUpMock,
+	spawnMock,
 	logInfoMock,
 	logSuccessMock,
 	logStepMock
@@ -22,10 +24,13 @@ const {
 	sdkGenerateMock: vi.fn(),
 	sdkCheckMock: vi.fn(),
 	sdkUpMock: vi.fn(),
+	spawnMock: vi.fn(),
 	logInfoMock: vi.fn(),
 	logSuccessMock: vi.fn(),
 	logStepMock: vi.fn()
 }));
+
+vi.mock('node:child_process', () => ({ spawn: spawnMock }));
 
 vi.mock('../../cli/utils/package-manager.js', () => ({
 	runPackageExec: runPackageExecMock,
@@ -56,10 +61,13 @@ vi.mock('drizzle-kit/cli', () => ({
 
 import {
 	buildDrizzleSdkOptions,
+	describeMissingHints,
+	extractDrizzleOutputTail,
 	handleDbCommand,
 	loadEnvForDb,
 	reportDrizzleSdkResult,
-	resolveDrizzleConfigPath
+	resolveDrizzleConfigPath,
+	resolveDrizzleKitBin
 } from '../../cli/commands/db.js';
 
 const tempRoot = join(tmpdir(), `omni-cli-db-${Date.now()}`);
@@ -274,6 +282,68 @@ describe('omni db drizzle commands', () => {
 		await expect(
 			handleDbCommand({ action: 'push', cwd: tempRoot, config: 'drizzle.config.ts' })
 		).rejects.toThrow(/Cannot connect to database/);
+	});
+
+	it('includes unresolved table/column details in missing_hints errors', () => {
+		const message = describeMissingHints('generate', {
+			status: 'missing_hints',
+			unresolved: [
+				{ table: 'user', column: 'email_verified', reason: 'rename or recreate' },
+				'organizations.name'
+			]
+		});
+		expect(message).toContain('2 confirmation hint(s)');
+		expect(message).toContain('user: email_verified: rename or recreate');
+		expect(message).toContain('- organizations.name');
+	});
+
+	it('strips ANSI and resolves carriage-return overwrites in captured output', () => {
+		const output =
+			'\x1b[33mGenerating 50%\x1b[0m\r\x1b[31mERROR: permission denied for table user\x1b[0m\n' +
+			'[omni:db] internal debug line\n' +
+			'last line';
+		expect(extractDrizzleOutputTail(output)).toBe(
+			'ERROR: permission denied for table user\nlast line'
+		);
+	});
+
+	it('spawns the installed drizzle-kit CLI with inherited stdio for interactive generate', async () => {
+		const kitDir = join(tempRoot, 'node_modules', 'drizzle-kit');
+		mkdirSync(kitDir, { recursive: true });
+		writeFileSync(
+			join(kitDir, 'package.json'),
+			'{"main":"index.js","bin":{"drizzle-kit":"./bin.js"}}'
+		);
+		writeFileSync(join(kitDir, 'index.js'), '');
+		writeFileSync(join(kitDir, 'bin.js'), '');
+		writeFileSync(join(tempRoot, 'drizzle.config.ts'), 'export default {};');
+
+		expect(resolveDrizzleKitBin(tempRoot)).toBe(join(kitDir, 'bin.js'));
+
+		const child = new EventEmitter();
+		spawnMock.mockReturnValue(child);
+
+		const originalIsTTY = process.stdin.isTTY;
+		(process.stdin as { isTTY?: boolean }).isTTY = true;
+		try {
+			const promise = handleDbCommand({
+				action: 'generate',
+				cwd: tempRoot,
+				config: 'drizzle.config.ts'
+			});
+			child.emit('close', 0);
+			await promise;
+
+			expect(spawnMock).toHaveBeenCalledWith(
+				process.execPath,
+				[join(kitDir, 'bin.js'), 'generate', '--config', join(tempRoot, 'drizzle.config.ts')],
+				expect.objectContaining({ cwd: tempRoot, stdio: 'inherit' })
+			);
+			expect(sdkGenerateMock).not.toHaveBeenCalled();
+			expect(logSuccessMock).toHaveBeenCalledWith('drizzle-kit generate completed.');
+		} finally {
+			(process.stdin as { isTTY?: boolean }).isTTY = originalIsTTY;
+		}
 	});
 
 	it('keeps studio on the CLI (long-running, not in SDK)', async () => {
