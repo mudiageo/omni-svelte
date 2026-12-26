@@ -95,6 +95,24 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 	return {
 		name: 'omni-svelte',
 
+		config() {
+			// Keep optional database drivers external in SSR so Rolldown never bundles
+			// unused dialects (e.g. mysql2 on a Postgres-only app).
+			return {
+				ssr: {
+					external: [
+						'mysql2',
+						'mysql2/promise',
+						'drizzle-orm/mysql2',
+						'@libsql/client',
+						'drizzle-orm/libsql',
+						'drizzle-orm/postgres-js',
+						'postgres'
+					]
+				}
+			};
+		},
+
 		async configResolved(resolvedConfig) {
 			config = resolvedConfig;
 

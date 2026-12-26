@@ -266,6 +266,35 @@ export function getAuthRegistry(): AuthRegistry | null {
 const OMNI_DRIZZLE_IMPORT = /from\s+["']omni-svelte\/drizzle\/(pg|mysql|sqlite)["']/g;
 
 /**
+ * Resolve `drizzle-orm` subpaths even when this module is bundled into an app's
+ * SSR output, where `import.meta.url` no longer points inside `omni-svelte`.
+ * Falling back to the installed `omni-svelte` package keeps the same Drizzle
+ * instance (and table brand symbols) as the rest of the framework.
+ */
+export function resolveDrizzleSpecifier(specifier: string, anchor = import.meta.url): string {
+	try {
+		return createRequire(anchor).resolve(specifier);
+	} catch {
+		// Bundled SSR output moves import.meta.url outside the installed package.
+		// Resolve from the project root's `omni-svelte` entry so the same Drizzle
+		// instance (and table brand symbols) is used.
+		const cwdRequire = createRequire(join(process.cwd(), 'package.json'));
+		try {
+			const installedEntry = cwdRequire.resolve('omni-svelte/database');
+			return createRequire(installedEntry).resolve(specifier);
+		} catch {
+			try {
+				return cwdRequire.resolve(specifier);
+			} catch {
+				throw new Error(
+					`[omni-svelte] Cannot resolve "${specifier}" from the installed omni-svelte package.`
+				);
+			}
+		}
+	}
+}
+
+/**
  * Loads `.omni/auth-schema.ts` for introspection.
  *
  * Generated auth schemas import `omni-svelte/drizzle/<dialect>`, which resolves
@@ -288,15 +317,16 @@ export async function loadAuthSchemaModule(file: string): Promise<Record<string,
 		return (await import(pathToFileURL(file).href + `?t=${Date.now()}`)) as Record<string, unknown>;
 	}
 
-	const require = createRequire(import.meta.url);
 	const suffix = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
 	const tempPaths: string[] = [];
 	let rewritten = source;
 
 	for (const dialect of dialects) {
-		const rootUrl = pathToFileURL(require.resolve('drizzle-orm')).href;
-		const coreUrl = pathToFileURL(require.resolve(`drizzle-orm/${dialect}-core`)).href;
-		const casingUrl = pathToFileURL(require.resolve(`drizzle-orm/${dialect}-core/casing`)).href;
+		const rootUrl = pathToFileURL(resolveDrizzleSpecifier('drizzle-orm')).href;
+		const coreUrl = pathToFileURL(resolveDrizzleSpecifier(`drizzle-orm/${dialect}-core`)).href;
+		const casingUrl = pathToFileURL(
+			resolveDrizzleSpecifier(`drizzle-orm/${dialect}-core/casing`)
+		).href;
 		const shimPath = join(dirname(file), `.omni-drizzle-${dialect}-${suffix}.mjs`);
 		await writeFile(
 			shimPath,
