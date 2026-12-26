@@ -208,5 +208,14 @@ describe('PathResolver', () => {
 
 			expect(result.drizzle).toBe('../server/database/schemas/drizzle');
 		});
+
+		it('resolves auth model imports to .omni/auth-schema', () => {
+			const resolver = new PathResolver({
+				drizzle: { path: './src/lib/db/server/schema.ts', format: 'single-file' }
+			});
+			expect(resolver.getAuthSchemaImportPath('./src/lib/models/auth/user.ts')).toBe(
+				'../../../../.omni/auth-schema'
+			);
+		});
 	});
 });

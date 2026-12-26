@@ -661,19 +661,13 @@ ${className}.register('${this.schema.name}');`;
 		const filePath = this.outputConfig?.filePath || this.getAuthModelPath(baseModelPath, key);
 
 		let modelBaseImport = `${'omni-svelte'}/model`;
-		let drizzleImport = './db/server/schema';
+		const drizzleImport = this.pathResolver
+			? this.pathResolver.getAuthSchemaImportPath(filePath)
+			: './.omni/auth-schema';
 
 		if (this.pathResolver) {
-			const drizzleRel = this.pathResolver.getDrizzleImportPath(filePath);
-			drizzleImport = this.pathResolver.toImportPath(drizzleRel);
 			const baseRel = this.pathResolver.getModelBaseImportPath(filePath);
 			modelBaseImport = this.pathResolver.toImportPath(baseRel);
-		} else if (this.outputConfig?.drizzle?.path) {
-			const drizzlePath = this.outputConfig.drizzle.path;
-			const rel = path.relative(path.dirname(filePath), drizzlePath).replace(/\\/g, '/');
-			let normalized = rel.startsWith('.') ? rel : `./${rel}`;
-			if (normalized.endsWith('.ts')) normalized = normalized.slice(0, -3);
-			drizzleImport = normalized;
 		}
 
 		const vRels = getVirtualRelationRegistry().for(key);
