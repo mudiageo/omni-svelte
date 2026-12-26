@@ -458,7 +458,7 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 
 		if (key === 'db') {
 			const dbConfig = omniConfig?.database || {};
-			return `import { configureDatabase, getDatabase } from '${pkg}/database';\nconfigureDatabase(${JSON.stringify(dbConfig)});\nconst db = getDatabase();\nexport { db };\nexport default db;`;
+			return `import { configureDatabase, getDatabase } from '${pkg}/database';\nawait configureDatabase(${JSON.stringify(dbConfig)});\nconst db = getDatabase();\nexport { db };\nexport default db;`;
 		}
 
 		if (key === 'omni/cache') {
