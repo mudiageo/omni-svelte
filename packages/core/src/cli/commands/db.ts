@@ -1,7 +1,9 @@
 import { cancel, log } from '@clack/prompts';
 import pc from 'picocolors';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { runPackageExec, runPackageScript } from '../utils/package-manager.js';
 import { isSvelteKitProject } from '../utils/project.js';
@@ -58,6 +60,8 @@ const CONFIG_FILENAMES = [
 	'drizzle.config.js',
 	'drizzle.config.mjs'
 ];
+
+const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, 'g');
 
 export function resolveDrizzleConfigPath(cwd: string, config?: string): string | undefined {
 	if (config) return resolve(cwd, config);
@@ -124,17 +128,73 @@ function describeSdkError(action: SdkAction, result: DrizzleSdkResult): string {
 	return parts.join(' ');
 }
 
+/**
+ * Strips ANSI codes and resolves `\r` TTY overwrites, returning the last
+ * non-empty output lines captured from drizzle-kit before it exited.
+ */
+export function extractDrizzleOutputTail(text: string, maxLines = 30): string {
+	const cleaned = text.replace(ANSI_ESCAPE, '');
+	const lines = cleaned
+		.split(/\r\n|\n/)
+		.map((line) => {
+			const segments = line
+				.split('\r')
+				.map((segment) => segment.trimEnd())
+				.filter((segment) => segment.trim().length > 0);
+			return segments[segments.length - 1] ?? '';
+		})
+		.filter((line) => line.length > 0 && !line.includes('[omni:db]'));
+	const tail = lines.slice(-maxLines).join('\n');
+	if (tail) return tail;
+	// Fallback: show raw tail so we don't lose non-line/ANSI-only output.
+	const raw = cleaned.replace(/\s+/g, ' ').trim();
+	return raw ? raw.slice(-800) : '';
+}
+
+export function describeMissingHints(action: SdkAction, result: DrizzleSdkResult): string {
+	const count = result.unresolved?.length ?? 0;
+	const details = (result.unresolved ?? [])
+		.map((item) => {
+			if (typeof item === 'string') return `- ${item}`;
+			if (!item || typeof item !== 'object') return undefined;
+			const rec = item as Record<string, unknown>;
+			const parts = [
+				rec.table ?? rec.tableName,
+				rec.column ?? rec.columnName,
+				rec.statement ?? rec.sql,
+				rec.reason ?? rec.hint
+			]
+				.map((p) => (typeof p === 'string' || typeof p === 'number' ? String(p) : undefined))
+				.filter(Boolean);
+			if (parts.length) return `- ${parts.join(': ')}`;
+			try {
+				const json = JSON.stringify(rec);
+				return json && json.length <= 500 ? `- ${json}` : undefined;
+			} catch {
+				return undefined;
+			}
+		})
+		.filter(Boolean)
+		.slice(0, 30)
+		.join('\n');
+
+	const guidance = process.stdin.isTTY
+		? "Answer drizzle-kit's interactive prompts, or rerun with --force/--auto for non-interactive use."
+		: 'Rerun in an interactive terminal so drizzle-kit can prompt for confirmations, or pass --force/--auto.';
+	return (
+		`drizzle-kit ${action} needs ${count} confirmation hint(s).` +
+		(details ? `\n${details}` : '') +
+		`\n${guidance}`
+	);
+}
+
 export function reportDrizzleSdkResult(action: SdkAction, result: DrizzleSdkResult): void {
 	if (result.status === 'error') {
 		throw new Error(describeSdkError(action, result));
 	}
 
 	if (result.status === 'missing_hints') {
-		const count = result.unresolved?.length ?? 0;
-		throw new Error(
-			`drizzle-kit ${action} needs ${count} confirmation hint(s). ` +
-				'Resolve the data-loss/rename prompts in drizzle-kit and rerun.'
-		);
+		throw new Error(describeMissingHints(action, result));
 	}
 
 	if (result.status === 'no_changes') {
@@ -202,6 +262,69 @@ async function runDbSeed(cwd: string, script = 'db:seed') {
 	await runPackageScript(script, [], cwd);
 }
 
+/**
+ * Locates the project's installed drizzle-kit CLI binary so interactive
+ * commands run the exact version the project has installed.
+ */
+export function resolveDrizzleKitBin(cwd: string): string | undefined {
+	try {
+		const entry = createRequire(join(cwd, 'package.json')).resolve('drizzle-kit');
+		const packageDir = dirname(entry);
+		const pkgPath = join(packageDir, 'package.json');
+		if (existsSync(pkgPath)) {
+			const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+				bin?: string | Record<string, string>;
+			};
+			const binRel = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.['drizzle-kit'];
+			if (binRel) {
+				const binPath = resolve(packageDir, binRel);
+				if (existsSync(binPath)) return binPath;
+			}
+		}
+		const fallback = join(packageDir, 'bin.js');
+		return existsSync(fallback) ? fallback : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Runs drizzle-kit as a child process with inherited stdio so its interactive
+ * rename/data-loss prompts and real-time TTY rendering work as designed.
+ */
+async function runDrizzleCli(
+	action: SdkAction,
+	cwd: string,
+	configPath?: string,
+	dbUrl?: string
+): Promise<boolean> {
+	const bin = resolveDrizzleKitBin(cwd);
+	if (!bin) return false;
+
+	const args = [bin, action];
+	if (configPath) args.push('--config', configPath);
+
+	await new Promise<void>((resolvePromise, reject) => {
+		const child = spawn(process.execPath, args, {
+			cwd,
+			stdio: 'inherit',
+			env: { ...process.env, ...(dbUrl ? { DATABASE_URL: dbUrl } : {}) }
+		});
+		child.on('error', reject);
+		child.on('close', (code, signal) => {
+			if (code === 0) resolvePromise();
+			else
+				reject(
+					new Error(
+						`drizzle-kit ${action} failed (${signal ? `signal ${signal}` : `exit code ${String(code)}`})`
+					)
+				);
+		});
+	});
+	log.success(`drizzle-kit ${action} completed.`);
+	return true;
+}
+
 async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string, dbUrl?: string) {
 	const debugDb = process.env.OMNI_DEBUG_DB === '1' || process.env.OMNI_DEBUG_DB === 'true';
 	const dbg = (message: string) => {
@@ -210,6 +333,18 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 
 	const configPath = resolveDrizzleConfigPath(cwd, config);
 	loadEnvForDb(cwd);
+
+	// drizzle-kit's interactive confirmation prompts only work when it owns the
+	// TTY. For generate/push in a terminal, run its CLI directly instead of
+	// invoking the SDK in-process and returning `missing_hints`.
+	if (
+		process.stdin.isTTY &&
+		(action === 'generate' || action === 'push') &&
+		(await runDrizzleCli(action, cwd, configPath, dbUrl))
+	) {
+		return;
+	}
+
 	const sdkOptions = buildDrizzleSdkOptions(action, configPath, dbUrl);
 	dbg(`cwd=${cwd}`);
 	dbg(`config=${configPath ?? '(none)'}`);
@@ -316,19 +451,7 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 		}
 		return undefined;
 	};
-	const drizzleOutputTail = () => {
-		const joined = captured.join('');
-		const cleaned = joined.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '\n');
-		const lines = cleaned
-			.split('\n')
-			.map((l) => l.trimEnd())
-			.filter((l) => l.trim().length > 0 && !l.includes('[omni:db]'));
-		const tail = lines.slice(-30).join('\n');
-		if (tail) return tail;
-		// Fallback: show raw tail so we don't lose non-line/ANSI-only output.
-		const raw = joined.replace(/\s+/g, ' ').trim();
-		return raw ? raw.slice(-800) : '';
-	};
+	const drizzleOutputTail = () => extractDrizzleOutputTail(captured.join(''));
 
 	try {
 		dbg('calling drizzle-kit SDK...');
@@ -385,13 +508,18 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 			}
 			if (debugDb && exitStack) dbg(`process.exit call stack:\n${exitStack}`);
 			if (rawLen > 0) {
-				const rawPreview = captured.join('').replace(/\s+/g, ' ').trim().slice(0, 500);
+				const rawPreview = captured
+					.join('')
+					.replace(ANSI_ESCAPE, '')
+					.replace(/\s+/g, ' ')
+					.trim()
+					.slice(-500);
 				throw new Error(
 					`drizzle-kit ${action} exited with code ${exitCode} (captured ${rawLen} chars, no parseable message). Output: ${rawPreview}`
 				);
 			}
 			throw new Error(
-				`drizzle-kit ${action} exited with code ${exitCode}. No output was captured; rerun with OMNI_DEBUG_DB=1.`
+				`drizzle-kit ${action} exited with code ${exitCode}. No readable output was captured; run in an interactive terminal to see drizzle-kit prompts, or set OMNI_DEBUG_DB=1.`
 			);
 		}
 		reportDrizzleSdkResult(action, result);
@@ -412,7 +540,11 @@ async function runDrizzleCommand(action: SdkAction, cwd: string, config?: string
 				return;
 			}
 			if (isSyntheticExitError(error)) {
-				throw new Error(`drizzle-kit ${action} exited with code ${exitCode}.`);
+				const tail = drizzleOutputTail();
+				throw new Error(
+					`drizzle-kit ${action} exited with code ${String(exitCode)}` +
+						(tail ? `: ${tail.replace(/\s+/g, ' ').slice(0, 500)}` : '.')
+				);
 			}
 			throw error;
 		}
