@@ -17,6 +17,7 @@ import {
 	type VirtualRelationRegistry
 } from '../../schema/virtual-relations.js';
 import { deriveKey } from '../../naming.js';
+import { AUTH_SCHEMA_FILE } from '../../paths.js';
 
 export { deriveKey } from '../../naming.js';
 
@@ -176,7 +177,7 @@ export function introspectAuthModule(
 	if (out.size === 0) {
 		throw new AuthDiagnostic(
 			'AUTH002',
-			'No tables found in .omni/auth-schema.ts.',
+			`No tables found in ${AUTH_SCHEMA_FILE}.`,
 			'Run the auth generate step first and check the dialect in your omni config.'
 		);
 	}
@@ -184,7 +185,7 @@ export function introspectAuthModule(
 }
 
 /**
- * Renders `.omni/schema.d.ts` (and `.omni/auth-registry.d.ts`) — a declaration file that augments
+ * Renders schema/auth-registry declaration files (`.omni/*.d.ts`) that augment
  * `omni-svelte/schema`'s `AuthTables` and `AuthRelations` interfaces.
  * Keys and relation names are sorted for deterministic output (stable snapshots, no
  * spurious rewrites).
@@ -235,11 +236,11 @@ export function renderSchemaDts(
 export const renderRegistryDts = renderSchemaDts;
 
 export interface BuildRegistryOptions extends IntrospectOptions {
-	/** Project root — the directory that contains `.omni/`. */
+	/** Project root — the directory that contains generated `.omni/` files. */
 	root: string;
 	/**
 	 * Optional module loader override. When omitted, the registry loads
-	 * `.omni/auth-schema.ts` via a native dynamic `import()` (using
+	 * the generated auth schema module via a native dynamic `import()` (using
 	 * `pathToFileURL`). Pass a custom loader only in tests that need to inject
 	 * mock modules without hitting the filesystem.
 	 */

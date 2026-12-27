@@ -13,6 +13,7 @@ import { generateAuthConfig } from '../runtime/auth/generator.js';
 import { buildAuthRegistry } from '../runtime/auth/registry.js';
 import { omniMigrationsPlugin } from './migrations.js';
 import { getDatabaseAmbientType, resolveDatabaseConfig } from '../database/dialect.js';
+import { AUTH_SCHEMA_FILE } from '../paths.js';
 import { resolveNamingConfig } from '../naming.js';
 import type { KitConfig } from '@sveltejs/kit';
 
@@ -131,7 +132,7 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 			}
 
 			// Introspect Better Auth schema and build AuthRegistry if .omni/auth-schema.ts exists
-			const authSchemaFile = join(config.root, '.omni/auth-schema.ts');
+			const authSchemaFile = join(config.root, AUTH_SCHEMA_FILE);
 			if (existsSync(authSchemaFile)) {
 				const dialect = resolveAuthDialect(omniConfig);
 

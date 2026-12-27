@@ -3,6 +3,11 @@ import { resolve, relative, join } from 'path';
 import type { SchemaConfig } from '../schema/types.js';
 import type { OmniConfig } from '../types.js';
 import {
+	AUTH_SCHEMA_CONFIG_SPECIFIER,
+	AUTH_SCHEMA_FILE,
+	DEFAULT_DRIZZLE_SCHEMA_PATH
+} from '../paths.js';
+import {
 	DEFAULT_SQLITE_URL,
 	resolveDatabaseConfig,
 	type DrizzleConfigDialect
@@ -20,7 +25,7 @@ function resolveSchemaGlob(
 	root: string,
 	drizzleOutput: NonNullable<SchemaConfig['output']>['drizzle']
 ): string {
-	if (!drizzleOutput?.path) return './src/lib/db/server/schema.ts';
+	if (!drizzleOutput?.path) return DEFAULT_DRIZZLE_SCHEMA_PATH;
 
 	const absPath = resolve(root, drizzleOutput.path);
 	const relPath = './' + relative(root, absPath).replace(/\\/g, '/');
@@ -141,8 +146,8 @@ export async function generateDrizzleConfig(
 	const verbose = (schemaConfig.output as any)?.drizzleConfig?.verbose ?? true;
 	const strict = (schemaConfig.output as any)?.drizzleConfig?.strict ?? true;
 
-	const authSchemaFile = resolve(root, '.omni/auth-schema.ts');
-	// When the single-file generated schema re-exports `.omni/auth-schema.ts`,
+	const authSchemaFile = resolve(root, AUTH_SCHEMA_FILE);
+	// When the single-file generated schema re-exports the auth schema,
 	// registering it again in drizzle.config.ts causes duplicate table definitions.
 	const reExportsAuthSchema = (() => {
 		const drizzleOutput = schemaConfig.output.drizzle;
@@ -155,7 +160,7 @@ export async function generateDrizzleConfig(
 		return /export\s+\*\s+from\s+['"][^'"]*\.omni\/auth-schema['"]/.test(content);
 	})();
 	const authSchemaPath =
-		existsSync(authSchemaFile) && !reExportsAuthSchema ? './.omni/auth-schema.ts' : undefined;
+		existsSync(authSchemaFile) && !reExportsAuthSchema ? AUTH_SCHEMA_CONFIG_SPECIFIER : undefined;
 	// Drizzle Kit's introspect.casing controls generated JS/TS keys; Omni keeps TS keys camelCase.
 	const introspectCasing = 'camel';
 

@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { AUTH_SCHEMA_FILE, LOCAL_SQLITE_FILE } from '../paths.js';
 
 export type DatabaseDialect = 'pg' | 'mysql' | 'sqlite';
 export type DrizzleConfigDialect = 'postgresql' | 'mysql' | 'sqlite';
 export type DialectSource = 'config' | 'env' | 'fallback';
 
-export const DEFAULT_SQLITE_PATH = './.omni/local.db';
+export const DEFAULT_SQLITE_PATH = LOCAL_SQLITE_FILE;
 export const DEFAULT_SQLITE_URL = `file:${DEFAULT_SQLITE_PATH}`;
 
 export interface ResolvedDatabaseConfig {
@@ -215,7 +216,7 @@ export function detectDialectMismatches(params: {
 	}
 
 	// Inspect .omni/auth-schema.ts if present
-	const authSchemaRel = '.omni/auth-schema.ts';
+	const authSchemaRel = AUTH_SCHEMA_FILE;
 	const authSchemaFull = join(params.root, authSchemaRel);
 	const authDialect = detectDialectAtPath(authSchemaFull);
 	if (authDialect && authDialect !== params.resolved.dialect) {

@@ -8,6 +8,7 @@ import type { generateZodSchemas } from './zod.js';
 import { PathResolver } from '../utils/path-resolver.js';
 import { isSystemRef } from '../auth-reference.js';
 import { getVirtualRelationRegistry } from '../virtual-relations.js';
+import { AUTH_SCHEMA_IMPORT_SPECIFIER } from '../../paths.js';
 
 export function generateModel(
 	schema: Schema,
@@ -663,7 +664,7 @@ ${className}.register('${this.schema.name}');`;
 		let modelBaseImport = `${'omni-svelte'}/model`;
 		const drizzleImport = this.pathResolver
 			? this.pathResolver.getAuthSchemaImportPath(filePath)
-			: './.omni/auth-schema';
+			: AUTH_SCHEMA_IMPORT_SPECIFIER;
 
 		if (this.pathResolver) {
 			const baseRel = this.pathResolver.getModelBaseImportPath(filePath);

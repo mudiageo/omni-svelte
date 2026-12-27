@@ -6,6 +6,7 @@ import { runtime_directory } from '../../utils/index.js';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2';
 import crypto from 'crypto';
 import { loadAuthSchemaModule } from './registry.js';
+import { AUTH_SCHEMA_FILE, AUTH_SCHEMA_META_FILE } from '../../paths.js';
 
 /**
  * Producer version recorded in `.omni/auth-schema.meta.json` and hashed into
@@ -31,7 +32,7 @@ export interface SchemaMetadata {
 /** Returns the effective auth DB naming recorded alongside a generated schema. */
 export function readAuthSchemaMetadata(projectRoot: string): SchemaMetadata | null {
 	try {
-		return JSON.parse(read(resolve(projectRoot, '.omni/auth-schema.meta.json')));
+		return JSON.parse(read(resolve(projectRoot, AUTH_SCHEMA_META_FILE)));
 	} catch {
 		return null;
 	}
@@ -66,7 +67,7 @@ export function hashAuthConfig(config: any, adapterConfig?: AuthAdapterConfig): 
  * Check if schema needs regeneration based on config changes or generator version
  */
 export function shouldRegenerateSchema(projectRoot: string, configHash: string): boolean {
-	const metadataPath = resolve(projectRoot, '.omni/auth-schema.meta.json');
+	const metadataPath = resolve(projectRoot, AUTH_SCHEMA_META_FILE);
 
 	if (!existsSync(metadataPath)) return true;
 
@@ -97,7 +98,7 @@ export function saveMetadata(
 		}
 	};
 
-	const metadataPath = resolve(projectRoot, '.omni/auth-schema.meta.json');
+	const metadataPath = resolve(projectRoot, AUTH_SCHEMA_META_FILE);
 	write_if_changed(metadataPath, JSON.stringify(metadata, null, 2));
 }
 
@@ -124,7 +125,7 @@ export async function getAuthSchema(
 	adapterConfig?: AuthAdapterConfig
 ): Promise<any> {
 	const hash = hashAuthConfig(config, adapterConfig);
-	const authSchemaPath = resolve(projectRoot, '.omni/auth-schema.ts');
+	const authSchemaPath = resolve(projectRoot, AUTH_SCHEMA_FILE);
 
 	// Check if file exists or if regeneration is needed
 	const schemaExists = existsSync(authSchemaPath);

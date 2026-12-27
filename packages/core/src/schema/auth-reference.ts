@@ -1,6 +1,7 @@
 import type { AuthRegistry, PkType } from '../runtime/auth/registry.js';
 import { AuthDiagnostic } from '../runtime/auth/diagnostics.js';
 import type { defineSchema } from './index.js';
+import { AUTH_SCHEMA_FILE } from '../paths.js';
 
 export interface DefaultAuthTables {
 	user: true;
@@ -185,7 +186,7 @@ export function resolveReference(
 		throw new AuthDiagnostic(
 			'AUTH002',
 			`${ctx.where}: auth tables are not available.`,
-			'Run the auth generate step so .omni/auth-schema.ts exists.'
+			`Run the auth generate step so ${AUTH_SCHEMA_FILE} exists.`
 		);
 	}
 	const s = ctx.registry.schemas.get(sys!);

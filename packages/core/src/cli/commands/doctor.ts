@@ -11,6 +11,7 @@ import {
 	resolveDatabaseConfig
 } from '../../database/dialect.js';
 import type { ResolvedNamingConfig } from '../../naming.js';
+import { AUTH_SCHEMA_FILE, AUTH_SCHEMA_META_FILE } from '../../paths.js';
 
 export interface DoctorCommandOptions {
 	cwd?: string;
@@ -117,7 +118,7 @@ export async function handleDoctorCommand(options: DoctorCommandOptions): Promis
 				label: 'Auth schema naming matches config',
 				ok: !stale,
 				hint: stale
-					? `Generated auth schema uses different naming (camelCase=${meta.naming?.camelCase ?? 'unknown'}, usePlural=${meta.naming?.usePlural ?? 'unknown'}) than configured (camelCase=${expected.camelCase}, usePlural=${expected.usePlural}). Re-run the dev server to regenerate .omni/auth-schema.ts and migrate existing tables/columns before deploying.`
+					? `Generated auth schema uses different naming (camelCase=${meta.naming?.camelCase ?? 'unknown'}, usePlural=${meta.naming?.usePlural ?? 'unknown'}) than configured (camelCase=${expected.camelCase}, usePlural=${expected.usePlural}). Re-run the dev server to regenerate ${AUTH_SCHEMA_FILE} and migrate existing tables/columns before deploying.`
 					: undefined
 			});
 		} catch {
@@ -125,7 +126,7 @@ export async function handleDoctorCommand(options: DoctorCommandOptions): Promis
 			checks.push({
 				label: 'Auth schema naming matches config',
 				ok: false,
-				hint: 'Could not read .omni/auth-schema.meta.json. Re-run the dev server to regenerate the auth schema.'
+				hint: `Could not read ${AUTH_SCHEMA_META_FILE}. Re-run the dev server to regenerate the auth schema.`
 			});
 		}
 	}
