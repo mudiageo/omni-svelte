@@ -200,6 +200,7 @@
 		"package-manager-detector": "^1.6.0",
 		"picocolors": "^1.1.1",
 		"postgres": "^3.4.5",
+		"valibot": "^1.6.0",
 		"zod": "^4.0.5"
 	},
 	"publishConfig": {

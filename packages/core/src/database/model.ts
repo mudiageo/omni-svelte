@@ -4,7 +4,7 @@ import { RelationshipLoader } from './relationships.js';
 import { registerModel } from './hooks.js';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { QueryBuilder } from './query-builder.js';
-import { z } from 'zod';
+import { safeParse, type AnyValidationSchema } from '../validation/index.js';
 import { deepEqual } from '../utils/index.js';
 
 export abstract class ReadonlyModel {
@@ -189,7 +189,11 @@ export abstract class Model extends ReadonlyModel {
 	static fillable: string[] = [];
 	static override hidden: string[] = [];
 	static override casts: Record<string, 'string' | 'number' | 'boolean' | 'date' | 'json'> = {};
-	static validation?: { create: z.ZodSchema; update: z.ZodSchema };
+	static validation?: {
+		create: AnyValidationSchema;
+		update: AnyValidationSchema;
+		base?: AnyValidationSchema;
+	};
 	static hooks: Record<string, Function[]>;
 	static realtime: any;
 
@@ -464,9 +468,9 @@ export abstract class Model extends ReadonlyModel {
 
 		// Run validation
 		if (constructor.validation) {
-			const validation = constructor.validation.create.safeParse(insertData);
+			const validation = safeParse(constructor.validation.create, insertData);
 			if (!validation.success) {
-				throw new Error(`Validation failed: ${validation.error.message}`);
+				throw new Error(`Validation failed: ${validation.error?.message ?? 'Invalid input'}`);
 			}
 		}
 
@@ -506,9 +510,9 @@ export abstract class Model extends ReadonlyModel {
 
 		// Run validation
 		if (constructor.validation) {
-			const validation = constructor.validation.update.safeParse(updateData);
+			const validation = safeParse(constructor.validation.update, updateData);
 			if (!validation.success) {
-				throw new Error(`Validation failed: ${validation.error.message}`);
+				throw new Error(`Validation failed: ${validation.error?.message ?? 'Invalid input'}`);
 			}
 		}
 
@@ -632,8 +636,8 @@ export interface ModelConfig {
 	fillable?: string[];
 	hidden?: string[];
 	validation?: {
-		create: z.ZodSchema;
-		update: z.ZodSchema;
+		create: AnyValidationSchema;
+		update: AnyValidationSchema;
 	};
 	timestamps?: boolean;
 	hooks?: Record<string, Function[]>;

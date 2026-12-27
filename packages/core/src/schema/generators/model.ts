@@ -4,7 +4,7 @@ import { hashPassword, generateSlug } from '../../utils/index.js';
 import type { Schema, GeneratedOutput } from '../types.js';
 import type { SystemSchema } from '../../runtime/auth/registry.js';
 import type { generateDrizzleSchema } from './drizzle.js';
-import type { generateZodSchemas } from './zod.js';
+import type { generateValidationSchemas } from './zod.js';
 import { PathResolver } from '../utils/path-resolver.js';
 import { isSystemRef } from '../auth-reference.js';
 import { getVirtualRelationRegistry } from '../virtual-relations.js';
@@ -13,7 +13,7 @@ import { AUTH_SCHEMA_IMPORT_SPECIFIER } from '../../paths.js';
 export function generateModel(
 	schema: Schema,
 	drizzleSchema: ReturnType<typeof generateDrizzleSchema>,
-	zodSchemas: ReturnType<typeof generateZodSchemas>
+	zodSchemas: ReturnType<typeof generateValidationSchemas>
 ): typeof Model {
 	class GeneratedModel extends Model {
 		static tableName = schema.name;
@@ -367,7 +367,7 @@ export class ModelGenerator {
 		// Validation imports (grouped by schema file). Consier adding hi in the schemas for loop above
 		validationImports.forEach((imports, schemaName) => {
 			if (imports.size > 0) {
-				// Resolve Zod import path
+				// Resolve validation import path
 				const zodImportPath = pathResolver.getZodImportPath(modelPath, schemaName);
 				consolidatedImports.push(
 					`import { ${Array.from(imports).sort().join(', ')} } from '${pathResolver.toImportPath(zodImportPath)}';`

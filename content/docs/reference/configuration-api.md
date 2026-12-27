@@ -47,6 +47,9 @@ interface SchemaConfig {
 		patterns?: string[]; // default: ['src/**/*.schema.ts']
 		exclude?: string[];
 	};
+	validation?: {
+		library?: 'zod' | 'valibot'; // default: 'zod'
+	};
 	output?: {
 		drizzle?: { path?: string; format?: 'single-file' };
 		zod?: { path?: string; format?: 'per-schema' | 'single-file' };
