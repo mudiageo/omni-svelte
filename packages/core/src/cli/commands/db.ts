@@ -1,10 +1,35 @@
-import { cancel, log } from '@clack/prompts';
+import { cancel, confirm, isCancel, log, select } from '@clack/prompts';
 import pc from 'picocolors';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import {
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync
+} from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
+import {
+	AUTH_SCHEMA_CONFIG_SPECIFIER,
+	AUTH_SCHEMA_FILE,
+	AUTH_SCHEMA_META_FILE,
+	DEFAULT_DRIZZLE_SCHEMA_PATH
+} from '../../paths.js';
+import {
+	buildDrizzleConfigContent,
+	MARKER as DRIZZLE_CONFIG_MARKER
+} from '../../vite/drizzle-config.js';
+import {
+	detectDialectFromSchemaContent,
+	normalizeDialect,
+	resolveDatabaseConfig,
+	toDrizzleConfigDialect,
+	type DatabaseDialect
+} from '../../database/dialect.js';
 import { runPackageExec, runPackageScript } from '../utils/package-manager.js';
 import { isSvelteKitProject } from '../utils/project.js';
 
@@ -17,7 +42,8 @@ export type DbAction =
 	| 'check'
 	| 'migrate'
 	| 'rollback'
-	| 'fresh';
+	| 'fresh'
+	| 'switch';
 
 export interface DbCommandOptions {
 	dbUrl?: string;
@@ -25,6 +51,7 @@ export interface DbCommandOptions {
 	cwd?: string;
 	config?: string;
 	script?: string;
+	dialect?: string;
 }
 
 type SdkAction = 'push' | 'pull' | 'generate' | 'check' | 'migrate';
@@ -244,6 +271,9 @@ export async function handleDbCommand(options: DbCommandOptions): Promise<void> 
 		case 'migrate':
 			await runDrizzleCommand(options.action, cwd, options.config, options.dbUrl);
 			break;
+		case 'switch':
+			await runDbSwitch(cwd, options.config, options.dialect);
+			break;
 		case 'rollback':
 			log.warn('Rollback workflow depends on your migration strategy.');
 			log.info('Run `omni db check` and apply a manual rollback migration if needed.');
@@ -255,6 +285,226 @@ export async function handleDbCommand(options: DbCommandOptions): Promise<void> 
 		default:
 			throw new Error(`Unknown DB command: ${options.action}`);
 	}
+}
+
+type SwitchDialect = DatabaseDialect;
+
+function formatDialectLabel(dialect: SwitchDialect): string {
+	switch (dialect) {
+		case 'pg':
+			return 'PostgreSQL (postgres-js)';
+		case 'mysql':
+			return 'MySQL (mysql2)';
+		case 'sqlite':
+			return 'SQLite (libsql, local file)';
+	}
+}
+
+export function parseSchemaPathsFromDrizzleConfig(content: string): string[] {
+	const arrayMatch = content.match(/schema\s*:\s*\[([^\]]+)\]/m);
+	const singleMatch = content.match(/schema\s*:\s*['"]([^'"]+)['"]/m);
+	const raw = arrayMatch
+		? [...arrayMatch[1].matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1])
+		: singleMatch
+			? [singleMatch[1]]
+			: [];
+	return raw.filter((p) => !p.includes('.omni/auth-schema'));
+}
+
+function resolveGeneratedSchemaTargets(cwd: string, configPath?: string): string[] {
+	const targets = new Set<string>();
+	if (configPath && existsSync(configPath)) {
+		const content = readFileSync(configPath, 'utf8');
+		for (const schemaPath of parseSchemaPathsFromDrizzleConfig(content)) {
+			const normalized = schemaPath.replace(/\\/g, '/');
+			if (normalized.includes('*')) {
+				// Directory glob like ./src/lib/db/server/**/*.ts -> back up the directory.
+				const base = normalized.split('*')[0].replace(/\/$/, '');
+				if (base) targets.add(resolve(cwd, base));
+			} else {
+				targets.add(resolve(cwd, normalized));
+			}
+		}
+	}
+
+	// Common default when no config/parse result is available.
+	if (targets.size === 0) {
+		const fallback = resolve(cwd, DEFAULT_DRIZZLE_SCHEMA_PATH);
+		if (existsSync(fallback)) targets.add(fallback);
+	}
+
+	return [...targets];
+}
+
+function backupPath(cwd: string, source: string, backupRoot: string): string | undefined {
+	if (!existsSync(source)) return undefined;
+	const rel = relative(cwd, source);
+	const safeRel = rel.startsWith('..') ? source.replace(/[:\\/]/g, '_') : rel;
+	const destination = join(backupRoot, safeRel);
+	mkdirSync(dirname(destination), { recursive: true });
+	cpSync(source, destination, { recursive: true, force: true });
+	return destination;
+}
+
+function removePath(target: string): void {
+	if (!existsSync(target)) return;
+	rmSync(target, { recursive: true, force: true });
+}
+
+export function detectCurrentDialect(cwd: string, configPath?: string): SwitchDialect | undefined {
+	// Prefer explicit drizzle.config.ts dialect.
+	if (configPath && existsSync(configPath)) {
+		const content = readFileSync(configPath, 'utf8');
+		const match = content.match(/dialect\s*:\s*['"]([^'"]+)['"]/m);
+		const normalized = normalizeDialect(match?.[1]);
+		if (normalized) return normalized;
+	}
+
+	// Fall back to generated auth schema / schema files.
+	const authSchema = join(cwd, AUTH_SCHEMA_FILE);
+	if (existsSync(authSchema)) {
+		const detected = detectDialectFromSchemaContent(readFileSync(authSchema, 'utf8'));
+		if (detected) return detected;
+	}
+
+	return undefined;
+}
+
+function updateDrizzleConfigForDialect(
+	cwd: string,
+	configPath: string | undefined,
+	dialect: SwitchDialect
+): string {
+	const targetPath = configPath ?? join(cwd, 'drizzle.config.ts');
+	const exists = existsSync(targetPath);
+	const existing = exists ? readFileSync(targetPath, 'utf8') : '';
+
+	if (exists && !existing.trimStart().startsWith(DRIZZLE_CONFIG_MARKER)) {
+		// Don't clobber user-managed config; give a precise manual instruction.
+		throw new Error(
+			`${pc.bold(relative(cwd, targetPath))} is not omni-managed (missing marker). ` +
+				`Update its dialect to '${toDrizzleConfigDialect(dialect)}' manually, then rerun ${pc.cyan(`omni db switch ${dialect}`)}.`
+		);
+	}
+
+	// Preserve schema/out/auth schema wiring when we can parse it.
+	const schemaPaths = existing ? parseSchemaPathsFromDrizzleConfig(existing) : [];
+	const schemaGlob = schemaPaths[0] ?? DEFAULT_DRIZZLE_SCHEMA_PATH;
+	const outMatch = existing.match(/out\s*:\s*['"]([^'"]+)['"]/m);
+	const migrationsOut = outMatch?.[1] ?? './drizzle';
+	const authSchemaFull = join(cwd, AUTH_SCHEMA_FILE);
+	const hasAuthSchema = existsSync(authSchemaFull);
+	const authSchemaPath = hasAuthSchema ? AUTH_SCHEMA_CONFIG_SPECIFIER : undefined;
+	const verbose = !/verbose\s*:\s*false/m.test(existing);
+	const strict = !/strict\s*:\s*false/m.test(existing);
+
+	const next = buildDrizzleConfigContent(
+		schemaGlob,
+		migrationsOut,
+		toDrizzleConfigDialect(dialect),
+		verbose,
+		strict,
+		authSchemaPath,
+		undefined,
+		'camel'
+	);
+	writeFileSync(targetPath, next, 'utf8');
+	return targetPath;
+}
+
+async function runDbSwitch(cwd: string, config?: string, dialectArg?: string) {
+	loadEnvForDb(cwd);
+	const configPath = resolveDrizzleConfigPath(cwd, config);
+
+	let target = normalizeDialect(dialectArg);
+	if (!target) {
+		const selected = await select<SwitchDialect>({
+			message: 'Select the target database dialect',
+			options: [
+				{ value: 'sqlite', label: 'SQLite — local file / libsql (zero-config)' },
+				{ value: 'pg', label: 'PostgreSQL — postgres-js' },
+				{ value: 'mysql', label: 'MySQL — mysql2' }
+			]
+		});
+		if (isCancel(selected)) {
+			cancel('Operation cancelled');
+			return;
+		}
+		target = selected;
+	}
+
+	if (!['pg', 'mysql', 'sqlite'].includes(target)) {
+		throw new Error(`Unsupported dialect "${String(dialectArg)}". Use: pg, mysql, or sqlite.`);
+	}
+
+	const current = detectCurrentDialect(cwd, configPath) ?? resolveDatabaseConfig().dialect;
+	log.info(`Current dialect: ${pc.bold(formatDialectLabel(current))}`);
+	log.info(`Target dialect:  ${pc.bold(formatDialectLabel(target))}`);
+
+	if (current === target) {
+		log.success(`Already using ${formatDialectLabel(target)}.`);
+		return;
+	}
+
+	const shouldContinue = await confirm({
+		message: `Switch to ${formatDialectLabel(target)}? This will back up generated schema artifacts and remove them so they regenerate cleanly.`,
+		initialValue: false
+	});
+	if (isCancel(shouldContinue) || !shouldContinue) {
+		cancel('Operation cancelled');
+		return;
+	}
+
+	const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+	const backupRoot = join(
+		cwd,
+		'.omni',
+		'backups',
+		`dialect-switch-${current}-to-${target}-${stamp}`
+	);
+	mkdirSync(backupRoot, { recursive: true });
+
+	const generatedTargets = [
+		join(cwd, AUTH_SCHEMA_FILE),
+		join(cwd, AUTH_SCHEMA_META_FILE),
+		...resolveGeneratedSchemaTargets(cwd, configPath)
+	];
+
+	const backedUp: string[] = [];
+	for (const targetPath of [...new Set(generatedTargets)]) {
+		const dest = backupPath(cwd, targetPath, backupRoot);
+		if (dest) {
+			backedUp.push(relative(cwd, targetPath));
+			removePath(targetPath);
+		}
+	}
+
+	const drizzleConfigPath = updateDrizzleConfigForDialect(cwd, configPath, target);
+
+	log.success(
+		`Backed up ${backedUp.length} generated artifact(s) to ${pc.bold(relative(cwd, backupRoot))}`
+	);
+	if (backedUp.length > 0) {
+		log.info(`Backed up: ${backedUp.map((p) => pc.dim(p)).join(', ')}`);
+	}
+	log.success(
+		`Updated ${pc.bold(relative(cwd, drizzleConfigPath))} for ${formatDialectLabel(target)}.`
+	);
+
+	const nextUrl =
+		target === 'sqlite'
+			? 'file:./data/local.db'
+			: target === 'mysql'
+				? 'mysql://user:password@localhost:3306/mydb'
+				: 'postgres://user:password@localhost:5432/mydb';
+	log.info('Next steps:');
+	log.info(`  1. Set ${pc.bold('DATABASE_URL')} for ${target} (example: ${pc.cyan(nextUrl)})`);
+	log.info(
+		`  2. Run ${pc.cyan('omni dev')} (or ${pc.cyan('vp dev')}) to regenerate schemas/models for the new dialect`
+	);
+	log.info(
+		`  3. Run ${pc.cyan('omni db push')} or ${pc.cyan('omni db migrate')} against the target database`
+	);
 }
 
 async function runDbSeed(cwd: string, script = 'db:seed') {
