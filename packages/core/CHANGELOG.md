@@ -1,5 +1,31 @@
 # omni-svelte
 
+## 0.4.0-next.10
+
+### Patch Changes
+
+- fix: keep auth tables exported for generated models and `$schema` ([#155](https://github.com/mudiageo/omni-svelte/pull/155))
+
+- fix: surface underlying drizzle-kit migration errors ([#156](https://github.com/mudiageo/omni-svelte/pull/156))
+
+- fix: push the full project schema via drizzle-kit during auto-migration ([#156](https://github.com/mudiageo/omni-svelte/pull/156))
+
+- fix: await async database initialization in `$db` ([#155](https://github.com/mudiageo/omni-svelte/pull/155))
+
+- fix: print captured drizzle-kit output instead of "No output was captured" ([#159](https://github.com/mudiageo/omni-svelte/pull/159))
+
+- fix: list unresolved tables and columns when drizzle-kit needs hints ([#159](https://github.com/mudiageo/omni-svelte/pull/159))
+
+- fix: externalize optional database drivers in SSR builds ([#158](https://github.com/mudiageo/omni-svelte/pull/158))
+
+- fix: hand off interactive drizzle-kit prompts to the CLI in a TTY ([#159](https://github.com/mudiageo/omni-svelte/pull/159))
+
+- fix: resolve drizzle-orm when auth schema introspection runs from bundled SSR output ([#158](https://github.com/mudiageo/omni-svelte/pull/158))
+
+- fix: skip auto-migration during builds, sync, and CI ([#156](https://github.com/mudiageo/omni-svelte/pull/156))
+
+- refactor: centralize generated auth and schema path constants ([#162](https://github.com/mudiageo/omni-svelte/pull/162))
+
 ## 0.4.0-next.9
 
 ### Minor Changes
