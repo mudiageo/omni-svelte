@@ -308,17 +308,12 @@ describe('omni db drizzle commands', () => {
 	});
 
 	it('spawns the installed drizzle-kit CLI with inherited stdio for interactive generate', async () => {
-		const kitDir = join(tempRoot, 'node_modules', 'drizzle-kit');
-		mkdirSync(kitDir, { recursive: true });
-		writeFileSync(
-			join(kitDir, 'package.json'),
-			'{"main":"index.js","bin":{"drizzle-kit":"./bin.js"}}'
-		);
-		writeFileSync(join(kitDir, 'index.js'), '');
-		writeFileSync(join(kitDir, 'bin.js'), '');
 		writeFileSync(join(tempRoot, 'drizzle.config.ts'), 'export default {};');
 
-		expect(resolveDrizzleKitBin(tempRoot)).toBe(join(kitDir, 'bin.js'));
+		// Resolves from omni-svelte's own deps (not the user's project node_modules).
+		const bin = resolveDrizzleKitBin();
+		expect(bin).toBeTruthy();
+		expect(bin!.replaceAll('\\', '/')).toMatch(/drizzle-kit\/.*bin\.(cjs|mjs|js)$/);
 
 		const child = new EventEmitter();
 		spawnMock.mockReturnValue(child);
@@ -334,18 +329,22 @@ describe('omni db drizzle commands', () => {
 			child.emit('close', 0);
 			await promise;
 
-			expect(spawnMock).toHaveBeenCalledWith(
-				process.execPath,
-				[join(kitDir, 'bin.js'), 'generate', '--config', join(tempRoot, 'drizzle.config.ts')],
-				expect.objectContaining({ cwd: tempRoot, stdio: 'inherit' })
-			);
+			expect(spawnMock).toHaveBeenCalledTimes(1);
+			const [cmd, args, opts] = spawnMock.mock.calls[0] as [
+				string,
+				string[],
+				Record<string, unknown>
+			];
+			expect(cmd).toBe(process.execPath);
+			expect(String(args[0]).replaceAll('\\', '/')).toMatch(/drizzle-kit\/.*bin\.(cjs|mjs|js)$/);
+			expect(args.slice(1)).toEqual(['generate', '--config', join(tempRoot, 'drizzle.config.ts')]);
+			expect(opts).toEqual(expect.objectContaining({ cwd: tempRoot, stdio: 'inherit' }));
 			expect(sdkGenerateMock).not.toHaveBeenCalled();
 			expect(logSuccessMock).toHaveBeenCalledWith('drizzle-kit generate completed.');
 		} finally {
 			(process.stdin as { isTTY?: boolean }).isTTY = originalIsTTY;
 		}
 	});
-
 	it('keeps studio on the CLI (long-running, not in SDK)', async () => {
 		writeFileSync(join(tempRoot, '.env'), 'DATABASE_URL=postgres://env/db\n');
 

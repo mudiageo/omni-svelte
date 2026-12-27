@@ -263,12 +263,14 @@ async function runDbSeed(cwd: string, script = 'db:seed') {
 }
 
 /**
- * Locates the project's installed drizzle-kit CLI binary so interactive
- * commands run the exact version the project has installed.
+ * Locates the drizzle-kit CLI binary shipped with omni-svelte's dependencies.
+ * Resolved from this package (not the user's project) so consumers don't need
+ * drizzle-kit installed in their own node_modules (pnpm won't hoist it).
  */
-export function resolveDrizzleKitBin(cwd: string): string | undefined {
+export function resolveDrizzleKitBin(): string | undefined {
 	try {
-		const entry = createRequire(join(cwd, 'package.json')).resolve('drizzle-kit');
+		const require = createRequire(import.meta.url);
+		const entry = require.resolve('drizzle-kit');
 		const packageDir = dirname(entry);
 		const pkgPath = join(packageDir, 'package.json');
 		if (existsSync(pkgPath)) {
@@ -298,7 +300,7 @@ async function runDrizzleCli(
 	configPath?: string,
 	dbUrl?: string
 ): Promise<boolean> {
-	const bin = resolveDrizzleKitBin(cwd);
+	const bin = resolveDrizzleKitBin();
 	if (!bin) return false;
 
 	const args = [bin, action];
