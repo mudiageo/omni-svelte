@@ -64,8 +64,8 @@ describe('omniSvelte Vite plugin', () => {
 				'drizzle-orm/postgres-js'
 			])
 		);
-  });   
-    
+	});
+
 	it('awaits configureDatabase in the $db virtual module', async () => {
 		const plugins = omniSvelte();
 		const virtualAliases = plugins.find(
