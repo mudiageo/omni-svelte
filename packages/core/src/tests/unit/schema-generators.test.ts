@@ -267,5 +267,23 @@ describe('Schema Generators with Path Resolution', () => {
 			expect(content).toMatch(/import.*from ['"]\.\.\/server\/db\/schema['"]/);
 			expect(content).toMatch(/import.*from ['"]\.\.\/validation['"]/);
 		});
+
+		it('imports auth tables from .omni/auth-schema in generated auth models', () => {
+			const authSchema = {
+				name: 'user',
+				key: 'user',
+				tableName: 'user',
+				exportName: 'user',
+				fields: { id: { type: 'text', primary: true } }
+			};
+
+			const outputs = ModelGenerator.generateAuthModels([authSchema as any], mockConfig);
+			const modelOutput = outputs.find((o) => o.path === './src/lib/models/auth/user.ts');
+			expect(modelOutput).toBeDefined();
+			expect(modelOutput!.content).toContain(
+				"import { user } from '../../../../.omni/auth-schema';"
+			);
+			expect(modelOutput!.content).not.toContain('db/server/schema');
+		});
 	});
 });

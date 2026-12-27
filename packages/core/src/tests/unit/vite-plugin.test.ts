@@ -49,6 +49,32 @@ describe('omniSvelte Vite plugin', () => {
 		expect(plugins.find((p: any) => p.name === 'omni-svelte')).toBeDefined();
 		expect(plugins.find((p: any) => p.name === 'vite-plugin-omni-virtual-aliases')).toBeDefined();
 	});
+
+	it('keeps optional database drivers external in SSR', () => {
+		const plugins = omniSvelte();
+		const core = plugins.find((p: any) => p.name === 'omni-svelte') as any;
+		const config = core.config();
+		expect(config.ssr.external).toEqual(
+			expect.arrayContaining([
+				'mysql2',
+				'mysql2/promise',
+				'drizzle-orm/mysql2',
+				'@libsql/client',
+				'drizzle-orm/libsql',
+				'drizzle-orm/postgres-js'
+			])
+		);
+  });   
+    
+	it('awaits configureDatabase in the $db virtual module', async () => {
+		const plugins = omniSvelte();
+		const virtualAliases = plugins.find(
+			(p: any) => p.name === 'vite-plugin-omni-virtual-aliases'
+		) as any;
+		const code = await virtualAliases.load('\0virtual:omni:db');
+		expect(code).toContain('await configureDatabase(');
+		expect(code).toContain('const db = getDatabase()');
+	});
 });
 
 describe('omni Vite plugin (standalone)', () => {

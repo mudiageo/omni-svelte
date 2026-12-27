@@ -261,4 +261,30 @@ describe('generateDrizzleConfig', () => {
 		const content = readFileSync(configPath, 'utf-8');
 		expect(content).toContain("schema: ['./src/lib/db/server/**/*.ts', './.omni/auth-schema.ts'],");
 	});
+
+	it('omits .omni/auth-schema.ts when single-file schema re-exports it', async () => {
+		const configPath = join(ROOT, 'drizzle.config.ts');
+		const omniDir = join(ROOT, '.omni');
+		const schemaDir = join(ROOT, 'src/lib/db/server');
+		mkdirSync(omniDir, { recursive: true });
+		mkdirSync(schemaDir, { recursive: true });
+		writeFileSync(join(omniDir, 'auth-schema.ts'), '// dummy auth schema', 'utf-8');
+		writeFileSync(
+			join(schemaDir, 'schema.ts'),
+			"export * from '../../../../.omni/auth-schema';\n",
+			'utf-8'
+		);
+
+		const config = makeSchemaConfig({
+			output: {
+				drizzle: { path: './src/lib/db/server/schema.ts', format: 'single-file' }
+			}
+		});
+
+		await generateDrizzleConfig(ROOT, config, makeOmniConfig());
+
+		const content = readFileSync(configPath, 'utf-8');
+		expect(content).toContain("schema: './src/lib/db/server/schema.ts',");
+		expect(content).not.toContain('./.omni/auth-schema.ts');
+	});
 });

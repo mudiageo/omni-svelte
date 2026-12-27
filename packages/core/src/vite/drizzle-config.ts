@@ -142,7 +142,20 @@ export async function generateDrizzleConfig(
 	const strict = (schemaConfig.output as any)?.drizzleConfig?.strict ?? true;
 
 	const authSchemaFile = resolve(root, '.omni/auth-schema.ts');
-	const authSchemaPath = existsSync(authSchemaFile) ? './.omni/auth-schema.ts' : undefined;
+	// When the single-file generated schema re-exports `.omni/auth-schema.ts`,
+	// registering it again in drizzle.config.ts causes duplicate table definitions.
+	const reExportsAuthSchema = (() => {
+		const drizzleOutput = schemaConfig.output.drizzle;
+		if ((drizzleOutput?.format ?? 'single-file') !== 'single-file' || !drizzleOutput?.path) {
+			return false;
+		}
+		const schemaFile = resolve(root, drizzleOutput.path);
+		if (!existsSync(schemaFile)) return false;
+		const content = readFileSync(schemaFile, 'utf-8');
+		return /export\s+\*\s+from\s+['"][^'"]*\.omni\/auth-schema['"]/.test(content);
+	})();
+	const authSchemaPath =
+		existsSync(authSchemaFile) && !reExportsAuthSchema ? './.omni/auth-schema.ts' : undefined;
 	// Drizzle Kit's introspect.casing controls generated JS/TS keys; Omni keeps TS keys camelCase.
 	const introspectCasing = 'camel';
 

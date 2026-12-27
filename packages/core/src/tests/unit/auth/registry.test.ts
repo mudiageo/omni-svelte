@@ -15,7 +15,8 @@ import {
 	introspectAuthModule,
 	buildAuthRegistry,
 	resetAuthRegistryCache,
-	getAuthRegistry
+	getAuthRegistry,
+	resolveDrizzleSpecifier
 } from '../../../runtime/auth/registry';
 
 const base = { dialect: 'pg' as const, usePlural: false };
@@ -204,6 +205,15 @@ export const authRelations = defineRelationsPart({ user, twoFactor }, () => ({})
 		const root = await mkdtemp(join(tmpdir(), 'omni-auth-'));
 		await expect(buildAuthRegistry({ root, dialect: 'pg', usePlural: false })).rejects.toThrow(
 			/AUTH002/
+		);
+	});
+
+	it('resolves drizzle-orm even when import.meta.url points into a bundled SSR output', () => {
+		const bundledAnchor = 'file:///C:/some/other/project/.svelte-kit/output/server/app.js';
+		const direct = resolveDrizzleSpecifier('drizzle-orm');
+		expect(resolveDrizzleSpecifier('drizzle-orm', bundledAnchor)).toBe(direct);
+		expect(resolveDrizzleSpecifier('drizzle-orm/pg-core', bundledAnchor)).toBe(
+			resolveDrizzleSpecifier('drizzle-orm/pg-core')
 		);
 	});
 });

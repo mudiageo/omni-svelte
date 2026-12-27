@@ -83,11 +83,15 @@ async function createDrizzleInstance(
 	const driverPkg = getDriverPackageForDialect(resolved.dialect);
 
 	try {
+		// Use non-analyzable specifiers so SSR bundlers never pull optional
+		// dialect drivers (e.g. mysql2 on a Postgres-only project) into the bundle.
 		if (resolved.dialect === 'sqlite') {
 			const libsqlUrl = normalizeLibsqlUrl(resolved.url);
 			ensureLocalSqliteDir(libsqlUrl);
-			const { createClient } = await import('@libsql/client');
-			const { drizzle } = await import('drizzle-orm/libsql');
+			const libsqlClientPkg = '@libsql/client';
+			const libsqlDrizzlePkg = 'drizzle-orm/libsql';
+			const { createClient } = await import(/* @vite-ignore */ libsqlClientPkg);
+			const { drizzle } = await import(/* @vite-ignore */ libsqlDrizzlePkg);
 			const client = createClient({
 				url: libsqlUrl,
 				...(resolved.authToken ? { authToken: resolved.authToken } : {})
@@ -96,14 +100,17 @@ async function createDrizzleInstance(
 		}
 
 		if (resolved.dialect === 'mysql') {
-			const mysql2 = await import('mysql2/promise');
-			const { drizzle } = await import('drizzle-orm/mysql2');
+			const mysql2Pkg = 'mysql2/promise';
+			const mysqlDrizzlePkg = 'drizzle-orm/mysql2';
+			const mysql2 = await import(/* @vite-ignore */ mysql2Pkg);
+			const { drizzle } = await import(/* @vite-ignore */ mysqlDrizzlePkg);
 			const pool = mysql2.createPool(resolved.url);
 			return drizzle(pool, { schema, mode: 'default' });
 		}
 
 		// PostgreSQL (default explicit server DB)
-		const { drizzle } = await import('drizzle-orm/postgres-js');
+		const pgDrizzlePkg = 'drizzle-orm/postgres-js';
+		const { drizzle } = await import(/* @vite-ignore */ pgDrizzlePkg);
 		const connection = pgObjectOpts ?? { url: resolved.url };
 		return drizzle({ connection, schema });
 	} catch (err) {

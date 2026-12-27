@@ -1,4 +1,5 @@
 import path from 'path';
+import { resolve } from 'path';
 
 export interface PathConfig {
 	drizzle?: {
@@ -34,6 +35,16 @@ export class PathResolver {
 	getDrizzleImportPath(modelPath: string): string {
 		const drizzlePath = this.config.drizzle?.path || './src/lib/db/server/schema.ts';
 		return this.getRelativePath(modelPath, drizzlePath);
+	}
+
+	/**
+	 * Get the import path for generated auth tables (`.omni/auth-schema`) from a model location.
+	 * Auth tables are owned by Better Auth, not generated into the user's Drizzle schema.
+	 */
+	getAuthSchemaImportPath(modelPath: string, authSchemaPath = './.omni/auth-schema'): string {
+		const from = resolve(process.cwd(), modelPath);
+		const to = resolve(process.cwd(), authSchemaPath);
+		return this.toImportPath(this.getRelativePath(from, to));
 	}
 
 	/**

@@ -366,7 +366,7 @@ describe('Schema System', () => {
 			expect(() => generator.generate()).toThrowError(/\[AUTH007\]/);
 		});
 
-		it('should import referenced auth tables in generateFiles without re-exporting', async () => {
+		it('should re-export auth schema and import referenced auth tables in single-file generateFiles', async () => {
 			const authRegistry = {
 				dialect: 'pg' as const,
 				schemas: introspectAuthModule(pgFixture, { dialect: 'pg', usePlural: false }),
@@ -389,7 +389,7 @@ describe('Schema System', () => {
 			});
 
 			expect(outputs).toHaveLength(1);
-			expect(outputs[0].content).not.toContain("export * from '");
+			expect(outputs[0].content).toContain("export * from '");
 			expect(outputs[0].content).toContain("import { user } from '");
 			expect(outputs[0].content).toContain(".omni/auth-schema';");
 		});

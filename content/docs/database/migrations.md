@@ -49,6 +49,12 @@ pnpm db:push
 
 > Safe for local dev. **Never use `db:push` in production.**
 
+### Automatic migrations in development
+
+Starting the dev server syncs your database automatically through `drizzle.config.ts`, including both your own tables and auth tables. Builds, install hooks, and CI never push schema changes automatically — run `omni db push` or `omni db migrate` explicitly there.
+
+You can opt in everywhere with `omni: { auth: { migrations: { autoMigrate: true } } }`, disable auto-migration with `autoMigrate: false`, and choose between `'push'` (default) and `'migrate'` with `strategy`.
+
 ## Production workflow
 
 1. Generate a migration file from your schema changes:

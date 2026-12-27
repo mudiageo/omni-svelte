@@ -95,6 +95,24 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 	return {
 		name: 'omni-svelte',
 
+		config() {
+			// Keep optional database drivers external in SSR so Rolldown never bundles
+			// unused dialects (e.g. mysql2 on a Postgres-only app).
+			return {
+				ssr: {
+					external: [
+						'mysql2',
+						'mysql2/promise',
+						'drizzle-orm/mysql2',
+						'@libsql/client',
+						'drizzle-orm/libsql',
+						'drizzle-orm/postgres-js',
+						'postgres'
+					]
+				}
+			};
+		},
+
 		async configResolved(resolvedConfig) {
 			config = resolvedConfig;
 
@@ -458,7 +476,7 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 
 		if (key === 'db') {
 			const dbConfig = omniConfig?.database || {};
-			return `import { configureDatabase, getDatabase } from '${pkg}/database';\nconfigureDatabase(${JSON.stringify(dbConfig)});\nconst db = getDatabase();\nexport { db };\nexport default db;`;
+			return `import { configureDatabase, getDatabase } from '${pkg}/database';\nawait configureDatabase(${JSON.stringify(dbConfig)});\nconst db = getDatabase();\nexport { db };\nexport default db;`;
 		}
 
 		if (key === 'omni/cache') {

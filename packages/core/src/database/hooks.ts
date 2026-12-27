@@ -34,9 +34,10 @@ export const getModel = (name: string): typeof Model | undefined => {
 		modelRegistry.get(`auth.${name.toLowerCase()}`)
 	);
 };
-export const initDb = (config: DatabaseConfig) => {
-	// Initialize database connection
-	if (configureDatabase(config)) console.log('Database initialised');
+export const initDb = async (config: DatabaseConfig) => {
+	// Initialize database connection before logging or exposing handles
+	await configureDatabase(config);
+	console.log('Database initialised');
 };
 
 export async function createDatabaseHandle({
