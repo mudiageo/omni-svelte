@@ -7,6 +7,7 @@ import { read, rimraf, mkdirp, write_if_changed } from '../../utils/filesystem.j
 import { runtime_directory } from '../../utils/index.js';
 import { generateAuthSchema, readAuthSchemaMetadata } from './schema-generator.js';
 import { canonicalKey } from '../../naming.js';
+import { AUTH_SCHEMA_FILE } from '../../paths.js';
 
 type FieldType = 'string' | 'integer' | 'boolean' | 'timestamp' | 'date' | 'json';
 
@@ -51,7 +52,7 @@ export class AuthSchemaSync {
 
 	constructor(projectRoot: string) {
 		this.projectRoot = projectRoot;
-		this.tempSchemaPath = resolve(projectRoot, '.omni/auth-schema.ts');
+		this.tempSchemaPath = resolve(projectRoot, AUTH_SCHEMA_FILE);
 		this.tempDir = resolve(projectRoot, '.omni');
 	}
 
@@ -602,11 +603,11 @@ export class AuthSchemaSync {
 	}
 
 	/**
-	 * Get path for auth schema file
-	 * Always saved to .omni directory for now (can be enhanced later)
+	 * Get path for separate/integrated auth schema file (legacy flow).
+	 * Always saved to the generated output directory for now.
 	 */
 	private getAuthSchemaPath(): string {
-		return resolve(this.projectRoot, '.omni/auth.schema.ts');
+		return resolve(this.projectRoot, AUTH_SCHEMA_FILE);
 	}
 
 	private async cleanup(): Promise<void> {

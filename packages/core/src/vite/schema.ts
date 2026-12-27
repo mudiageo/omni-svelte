@@ -21,6 +21,13 @@ import {
 	collectVirtualRelations,
 	getVirtualRelationRegistry
 } from '../schema/virtual-relations.js';
+import {
+	DEFAULT_DRIZZLE_SCHEMA_PATH,
+	DEFAULT_GENERATED_DIR,
+	DEFAULT_MODEL_PATH,
+	DEFAULT_TYPES_PATH,
+	DEFAULT_ZOD_PATH
+} from '../paths.js';
 
 let schemaConfig: SchemaConfig;
 const schemas: Schema[] = [];
@@ -193,26 +200,26 @@ function mergeWithDefaults(userConfig: UserSchemaConfig): SchemaConfig {
 			...userConfig.parsing
 		},
 		output: {
-			directory: './src/lib/generated',
+			directory: DEFAULT_GENERATED_DIR,
 			drizzle: {
-				path: './src/lib/db/server/schema.ts',
+				path: DEFAULT_DRIZZLE_SCHEMA_PATH,
 				format: 'single-file',
 				...userConfig.output?.drizzle
 			},
 			zod: {
-				path: './src/lib/validation.ts',
+				path: DEFAULT_ZOD_PATH,
 				format: 'single-file',
 				...userConfig.output?.zod
 			},
 			model: {
-				path: './src/lib/models/index.ts',
+				path: DEFAULT_MODEL_PATH,
 				format: 'single-file',
 				includeTypes: true,
 				includeCrud: true,
 				...userConfig.output?.model
 			},
 			types: {
-				path: './src/lib/types/index.ts',
+				path: DEFAULT_TYPES_PATH,
 				format: 'single-file',
 				...userConfig.output?.types
 			},

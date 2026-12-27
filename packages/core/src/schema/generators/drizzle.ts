@@ -15,6 +15,7 @@ import {
 import { getAuthRegistry } from '../../runtime/auth/registry.js';
 import { AuthDiagnostic } from '../../runtime/auth/diagnostics.js';
 import { DEFAULT_NAMING, pluralize, toDbCasing, type ResolvedNamingConfig } from '../../naming.js';
+import { AUTH_SCHEMA_BASE, AUTH_SCHEMA_FILE, AUTH_SCHEMA_IMPORT_SPECIFIER } from '../../paths.js';
 
 const {
 	pgTable,
@@ -358,10 +359,10 @@ export class DrizzleGenerator {
 
 		let authImports = '';
 		if (referencedAuthTables.size > 0) {
-			let relPath = './.omni/auth-schema';
+			let relPath = AUTH_SCHEMA_IMPORT_SPECIFIER;
 			if (outputPath) {
 				const outputDir = dirname(resolve(process.cwd(), outputPath));
-				const authSchemaPath = resolve(process.cwd(), '.omni/auth-schema');
+				const authSchemaPath = resolve(process.cwd(), AUTH_SCHEMA_BASE);
 				relPath = relative(outputDir, authSchemaPath).replace(/\\/g, '/');
 				if (!relPath.startsWith('.')) relPath = `./${relPath}`;
 			}
@@ -572,14 +573,14 @@ export class DrizzleGenerator {
 				: '';
 
 			let authImports = '';
-			if (outputConfig.path && existsSync(resolve(process.cwd(), '.omni/auth-schema.ts'))) {
-				// Auth tables live in `.omni/auth-schema.ts`. Re-export them from the
+			if (outputConfig.path && existsSync(resolve(process.cwd(), AUTH_SCHEMA_FILE))) {
+				// Auth tables live in the generated auth schema. Re-export them from the
 				// single-file schema so models, `$schema`, and app types can import auth
-				// tables from one place; `drizzle.config.ts` omits `.omni/auth-schema.ts`
+				// tables from one place; `drizzle.config.ts` omits the auth schema file
 				// from its schema array when this re-export is present (no duplicates).
 				const outputPath = outputConfig.path;
 				const outputDir = dirname(resolve(process.cwd(), outputPath));
-				const authSchemaPath = resolve(process.cwd(), '.omni/auth-schema');
+				const authSchemaPath = resolve(process.cwd(), AUTH_SCHEMA_BASE);
 				let relPath = relative(outputDir, authSchemaPath).replace(/\\/g, '/');
 				if (!relPath.startsWith('.')) relPath = `./${relPath}`;
 
