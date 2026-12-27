@@ -351,7 +351,6 @@ function generateValibotField(
 			break;
 		case 'password':
 			schema = v.string();
-			if (field.validation?.min) actions.push(v.minLength(field.validation.min as number));
 			if (field.validation?.requireUppercase) {
 				actions.push(v.regex(/[A-Z]/, 'Must contain uppercase letter'));
 			}
@@ -723,7 +722,6 @@ export type ${this.capitalize(tableName)}Update = ${infer};`;
 				break;
 			case 'password':
 				base = 'v.string()';
-				if (field.validation?.min) actions.push(`v.minLength(${field.validation.min})`);
 				if (field.validation?.requireUppercase) {
 					actions.push('v.regex(/[A-Z]/, "Password must contain at least one uppercase letter")');
 				}
@@ -754,7 +752,7 @@ export type ${this.capitalize(tableName)}Update = ${infer};`;
 							if (field.unsigned) actions.push('v.minValue(0)');
 						}
 					} catch (e) {
-						if (e instanceof AuthDiagnostic) throw e;
+						if (e instanceof AuthDiagnostic && e.code !== 'AUTH002') throw e;
 						base = 'v.number()';
 						actions.push('v.integer()');
 						if (field.unsigned) actions.push('v.minValue(0)');
@@ -779,6 +777,20 @@ export type ${this.capitalize(tableName)}Update = ${infer};`;
 			case 'timestamptz':
 			case 'datetime':
 				base = 'v.date()';
+				if (field.validation?.min) {
+					const minDate =
+						field.validation.min === 'today'
+							? 'new Date()'
+							: `new Date(${JSON.stringify(String(field.validation.min))})`;
+					actions.push(`v.minValue(${minDate})`);
+				}
+				if (field.validation?.max) {
+					const maxDate =
+						field.validation.max === 'today'
+							? 'new Date()'
+							: `new Date(${JSON.stringify(String(field.validation.max))})`;
+					actions.push(`v.maxValue(${maxDate})`);
+				}
 				break;
 			case 'json':
 			case 'jsonb':
@@ -792,30 +804,51 @@ export type ${this.capitalize(tableName)}Update = ${infer};`;
 				base = 'v.number()';
 				actions.push('v.minValue(0)');
 				break;
+			case 'enum':
+				base = field.values
+					? `v.picklist([${field.values.map((x) => JSON.stringify(x)).join(', ')}])`
+					: 'v.string()';
+				break;
 			case 'array':
 				base = 'v.array(v.any())';
+				break;
+			case 'files':
+				base = 'v.array(v.pipe(v.string(), v.url()))';
 				break;
 			default:
 				if (field.type.startsWith('enum:')) {
 					const enumValues = field.type.split(':')[1].split(',');
-					return `v.picklist([${enumValues.map((x) => `'${x}'`).join(', ')}])`;
+					base = `v.picklist([${enumValues.map((x) => JSON.stringify(x)).join(', ')}])`;
+				} else {
+					base = 'v.string()';
 				}
-				base = 'v.string()';
 		}
 
 		if (field.length && ['string', 'slug'].includes(field.type)) {
-			actions.push(`v.maxLength(${field.length})`);
+			const message = field.validation?.message;
+			actions.push(
+				message
+					? `v.maxLength(${field.length}, ${JSON.stringify(message)})`
+					: `v.maxLength(${field.length})`
+			);
 		}
 		if (field.validation?.min && ['string', 'email', 'password'].includes(field.type)) {
 			if (!actions.some((a) => a.startsWith('v.minLength('))) {
-				actions.push(`v.minLength(${field.validation.min})`);
+				const message = field.validation?.message;
+				actions.push(
+					message
+						? `v.minLength(${field.validation.min}, ${JSON.stringify(message)})`
+						: `v.minLength(${field.validation.min})`
+				);
 			}
 		}
 		if (field.validation?.max && ['string', 'email', 'password'].includes(field.type)) {
-			actions.push(`v.maxLength(${field.validation.max})`);
-		}
-		if (field.validation?.message) {
-			actions.push(`v.description('${field.validation.message}')`);
+			const message = field.validation?.message;
+			actions.push(
+				message
+					? `v.maxLength(${field.validation.max}, ${JSON.stringify(message)})`
+					: `v.maxLength(${field.validation.max})`
+			);
 		}
 
 		return actions.length > 0 ? `v.pipe(${base}, ${actions.join(', ')})` : base;

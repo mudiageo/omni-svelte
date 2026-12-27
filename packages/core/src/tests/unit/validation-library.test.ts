@@ -191,7 +191,7 @@ describe('ValidationGenerator', () => {
 		expect(content).toContain('postsCreateSchema = v.object(');
 		expect(content).toContain('v.InferOutput<typeof postsCreateSchema>');
 		expect(content).toContain('v.minLength(3)');
-		expect(content).toContain("v.picklist(['draft', 'published'])");
+		expect(content).toContain('v.picklist(["draft", "published"])');
 		expect(content).toContain('v.optional(');
 	});
 
@@ -212,6 +212,30 @@ describe('ValidationGenerator', () => {
 		);
 		expect(valibotOutputs[0].content).toContain('v.InferOutput<typeof postsCreateSchema>');
 		expect(valibotOutputs[0].content.match(/import \{ v \}/g)).toHaveLength(1);
+	});
+
+	it('emits Valibot codegen with message, enum values, files, and date bounds', () => {
+		const schema: Schema = {
+			name: 'things',
+			fields: {
+				title: {
+					type: 'string',
+					required: true,
+					validation: { min: 2, message: "Can't be empty" }
+				},
+				status: { type: 'enum', values: ['draft', 'published'] },
+				attachments: { type: 'files' },
+				startsAt: { type: 'date', validation: { min: 'today' } }
+			},
+			config: { timestamps: false }
+		};
+
+		const content = new ValidationGenerator(schema, new Map(), 'valibot').generate();
+		expect(content).toContain('v.minLength(2, "Can\'t be empty")');
+		expect(content).toContain('v.picklist(["draft", "published"])');
+		expect(content).toContain('v.array(v.pipe(v.string(), v.url()))');
+		expect(content).toContain('v.minValue(new Date())');
+		expect(content).not.toContain('v.description(');
 	});
 
 	it('passes the configured library through generateAllSchemas', async () => {
