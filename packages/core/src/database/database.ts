@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
+import { withReplicas } from 'drizzle-orm';
 import {
 	getDriverPackageForDialect,
 	resolveDatabaseConfig,
@@ -21,6 +22,17 @@ export type AnyOmniDatabase = any;
 export let database: AnyOmniDatabase = null;
 export let activeDatabaseConfig: ResolvedDatabaseConfig | null = null;
 
+export interface DatabasePoolConfig {
+	max?: number;
+	idle_timeout?: number;
+	connect_timeout?: number;
+}
+
+export interface DatabaseReplicaConfig {
+	url: string;
+	authToken?: string;
+}
+
 export interface DatabaseConnectionConfig {
 	url?: string; // Connection string takes priority
 	authToken?: string; // Optional auth token for remote libsql/Turso
@@ -32,6 +44,8 @@ export interface DatabaseConnectionConfig {
 	username?: string;
 	password?: string;
 	ssl?: boolean;
+	/** Connection pool options (Postgres/MySQL drivers). */
+	pool?: DatabasePoolConfig;
 }
 
 export interface DatabaseConfig {
@@ -39,6 +53,8 @@ export interface DatabaseConfig {
 	/** Unified database dialect (optional; inferred from DATABASE_URL or defaults to SQLite). */
 	dialect?: DatabaseDialect | 'postgresql';
 	connection: DatabaseConnectionConfig;
+	/** Read replicas. Queries can use db.$replica; writes/default go to primary. */
+	replicas?: Array<string | DatabaseReplicaConfig>;
 	schema: any;
 }
 
@@ -78,7 +94,8 @@ function normalizeLibsqlUrl(url: string): string {
 async function createDrizzleInstance(
 	resolved: ResolvedDatabaseConfig,
 	schema?: any,
-	pgObjectOpts?: Record<string, any>
+	pgObjectOpts?: Record<string, any>,
+	poolConfig?: DatabasePoolConfig
 ): Promise<AnyOmniDatabase> {
 	const driverPkg = getDriverPackageForDialect(resolved.dialect);
 
@@ -104,14 +121,14 @@ async function createDrizzleInstance(
 			const mysqlDrizzlePkg = 'drizzle-orm/mysql2';
 			const mysql2 = await import(/* @vite-ignore */ mysql2Pkg);
 			const { drizzle } = await import(/* @vite-ignore */ mysqlDrizzlePkg);
-			const pool = mysql2.createPool(resolved.url);
+			const pool = mysql2.createPool({ uri: resolved.url, ...(poolConfig ?? {}) } as any);
 			return drizzle(pool, { schema, mode: 'default' });
 		}
 
 		// PostgreSQL (default explicit server DB)
 		const pgDrizzlePkg = 'drizzle-orm/postgres-js';
 		const { drizzle } = await import(/* @vite-ignore */ pgDrizzlePkg);
-		const connection = pgObjectOpts ?? { url: resolved.url };
+		const connection = pgObjectOpts ?? { url: resolved.url, ...(poolConfig ?? {}) };
 		return drizzle({ connection, schema });
 	} catch (err) {
 		if (isMissingModuleError(err)) {
@@ -122,6 +139,12 @@ async function createDrizzleInstance(
 		}
 		throw err;
 	}
+}
+
+export function normalizeReplicaConfig(
+	replica: string | DatabaseReplicaConfig
+): DatabaseReplicaConfig {
+	return typeof replica === 'string' ? { url: replica } : replica;
 }
 
 export async function configureDatabase(config: DatabaseConfig) {
@@ -143,12 +166,41 @@ export async function configureDatabase(config: DatabaseConfig) {
 			database: config.connection.database,
 			username: config.connection.username,
 			password: config.connection.password,
-			ssl: config.connection.ssl
+			ssl: config.connection.ssl,
+			...(config?.connection?.pool ?? {})
 		};
 	}
 
 	activeDatabaseConfig = resolved;
-	database = await createDrizzleInstance(resolved, config?.schema, pgObjectOpts);
+	const primary = await createDrizzleInstance(
+		resolved,
+		config?.schema,
+		pgObjectOpts,
+		config?.connection?.pool
+	);
+
+	const replicas = (config?.replicas ?? []).map(normalizeReplicaConfig).filter((r) => r.url);
+	if (replicas.length > 0) {
+		const replicaDbs = await Promise.all(
+			replicas.map((replica) => {
+				const replicaResolved = resolveDatabaseConfig({
+					explicitDialect: config?.dialect ?? config?.connection?.dialect ?? resolved.dialect,
+					url: replica.url,
+					authToken: replica.authToken ?? config?.connection?.authToken
+				});
+				return createDrizzleInstance(
+					replicaResolved,
+					config?.schema,
+					undefined,
+					config?.connection?.pool
+				);
+			})
+		);
+		database = withReplicas(primary, replicaDbs as [any, ...any[]]);
+	} else {
+		database = primary;
+	}
+
 	return database;
 }
 
