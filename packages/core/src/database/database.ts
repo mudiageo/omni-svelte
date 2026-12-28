@@ -82,9 +82,9 @@ function isMissingModuleError(err: unknown): boolean {
  * Resolve DB driver imports from the installed omni-svelte package so bundled SSR
  * output (app chunk) can still find Omni-owned deps under pnpm strict layouts.
  */
-export function resolveOmniDriverSpecifier(specifier: string): string {
+export function resolveOmniDriverSpecifier(specifier: string, cwd = process.cwd()): string {
 	try {
-		const cwdRequire = createRequire(join(process.cwd(), 'package.json'));
+		const cwdRequire = createRequire(join(cwd, 'package.json'));
 		const omniEntry = cwdRequire.resolve('omni-svelte/database');
 		return pathToFileURL(createRequire(omniEntry).resolve(specifier)).href;
 	} catch {
