@@ -51,7 +51,7 @@ omniSvelte({
 });
 ```
 
-When replicas are configured, omni-svelte creates a Drizzle `withReplicas(primary, replicas)` instance. Use `db.$primary` for writes (default) and `db.$replicas`/read routing as provided by Drizzle. Replicas use the same resolved dialect as the primary; for remote libsql/Turso replicas you can pass `authToken` per replica.
+When replicas are configured, omni-svelte creates a Drizzle `withReplicas(primary, replicas)` instance. Use `db.$primary` for writes (default) and `db.$replicas`/read routing as provided by Drizzle. Replicas use the same resolved dialect as the primary; for remote libsql/Turso replicas you can pass `authToken` per replica. This requires a `drizzle-orm` version that exports `withReplicas()`.
 
 ### Dialect mismatch guard
 

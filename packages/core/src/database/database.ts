@@ -1,7 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
-import { withReplicas } from 'drizzle-orm';
 import {
 	getDriverPackageForDialect,
 	resolveDatabaseConfig,
@@ -147,6 +146,17 @@ export function normalizeReplicaConfig(
 	return typeof replica === 'string' ? { url: replica } : replica;
 }
 
+async function applyReplicas(primary: AnyOmniDatabase, replicaDbs: AnyOmniDatabase[]) {
+	const mod = (await import('drizzle-orm')) as any;
+	if (typeof mod.withReplicas !== 'function') {
+		throw new Error(
+			'[omni-svelte] Read replicas require a drizzle-orm version that exports withReplicas(). ' +
+				'Upgrade drizzle-orm or remove database.replicas.'
+		);
+	}
+	return mod.withReplicas(primary, replicaDbs as [any, ...any[]]);
+}
+
 export async function configureDatabase(config: DatabaseConfig) {
 	const url = config?.connection?.url || process.env.DATABASE_URL;
 	const hasPgFields =
@@ -196,7 +206,7 @@ export async function configureDatabase(config: DatabaseConfig) {
 				);
 			})
 		);
-		database = withReplicas(primary, replicaDbs as [any, ...any[]]);
+		database = await applyReplicas(primary, replicaDbs);
 	} else {
 		database = primary;
 	}
