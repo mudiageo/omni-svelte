@@ -1,5 +1,13 @@
 # omni-svelte
 
+## 0.4.0-next.11
+
+### Minor Changes
+
+- feat: add `omni db switch` to back up generated schemas and switch database dialect ([#164](https://github.com/mudiageo/omni-svelte/pull/164))
+
+- feat: add opt-in Valibot validation via `schema.validation.library: 'valibot'` alongside the Zod default ([#163](https://github.com/mudiageo/omni-svelte/pull/163))
+
 ## 0.4.0-next.10
 
 ### Patch Changes

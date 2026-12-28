@@ -4,6 +4,7 @@
 	"changesets": [
 		"closed-auth",
 		"db-sdk-exit-guard",
+		"db-switch-command",
 		"dedupe-auth-schema-export",
 		"dialect-agnostic-runtime-helpers",
 		"dialect-aware-config-migrations",
@@ -40,6 +41,7 @@
 		"unify-database-dialect",
 		"update-glob",
 		"upgrade-better-auth-1-7",
-		"use-auth-api-schema-generator"
+		"use-auth-api-schema-generator",
+		"valibot-validation"
 	]
 }
