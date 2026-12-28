@@ -1,146 +1,200 @@
+import { defineJob } from '../queue/index.js';
+import { send as sendMail } from '../mail/index.js';
+
 /**
- * Omni Notifications - Multi-channel notification system
- *
- * Provides a unified API for sending notifications across
- * multiple channels (email, SMS, push, in-app, etc.)
+ * Omni Notifications - functional, zero-config.
+ * Default channel: database (in-memory). Mail channel uses omni-svelte/mail.
  */
 
-// Types
-export interface NotificationConfig {
-	channels: NotificationChannel[];
-	defaultChannel?: string;
+export type NotificationChannel = 'database' | 'mail' | 'sms' | 'push' | 'slack' | 'webhook';
+
+export interface DatabaseNotificationData {
+	type?: string;
+	title?: string;
+	body?: string;
+	actionUrl?: string;
+	metadata?: Record<string, any>;
 }
 
-export interface NotificationChannel {
-	name: string;
-	driver: 'mail' | 'sms' | 'push' | 'database' | 'slack' | 'webhook';
-	config?: Record<string, any>;
-}
-
-export interface Notification {
-	id?: string;
-	type: string;
-	channels: string[];
-	data: Record<string, any>;
-	readAt?: Date;
-	createdAt?: Date;
-}
-
-export interface NotificationRecipient {
+export interface NotificationRecord extends DatabaseNotificationData {
 	id: string;
-	email?: string;
-	phone?: string;
-	pushTokens?: string[];
+	type: string;
+	notifiableId: string;
+	channels: NotificationChannel[];
+	readAt?: Date;
+	createdAt: Date;
 }
 
-export interface Notifiable {
-	routeNotificationFor(channel: string): string | string[] | null;
+export interface NotificationContext<TInput, TUser> {
+	data: TInput;
+	user: TUser;
 }
 
-// Notification store (in-memory for now)
-const notifications: Notification[] = [];
-const channelHandlers = new Map<
-	string,
-	(notification: Notification, recipient: NotificationRecipient) => Promise<void>
->();
+export interface NotificationDef<TInput = void, TUser = any> {
+	name: string;
+	via?: (user: TUser, data: TInput) => NotificationChannel[];
+	database?: (
+		ctx: NotificationContext<TInput, TUser>
+	) => DatabaseNotificationData | Promise<DatabaseNotificationData>;
+	mail?: (
+		ctx: NotificationContext<TInput, TUser>
+	) => { to?: string; subject: string; html?: string; text?: string } | Promise<any>;
+}
 
-let notificationConfig: NotificationConfig = {
-	channels: [{ name: 'database', driver: 'database' }],
-	defaultChannel: 'database'
+export interface BuiltNotification<TUser = any> {
+	__notification: true;
+	name: string;
+	run: (user: TUser) => Promise<NotificationRecord | null>;
+}
+
+export interface NotificationBuilder<TInput = void, TUser = any> {
+	(input: TInput): BuiltNotification<TUser>;
+	def: NotificationDef<TInput, TUser>;
+}
+
+const store: NotificationRecord[] = [];
+
+function makeId() {
+	return crypto.randomUUID();
+}
+
+function getNotifiableId(user: any): string {
+	return String(user?.id ?? user?.notifiableId ?? user?.email ?? 'unknown');
+}
+
+export function defineNotification<TInput = void, TUser = any>(
+	def: NotificationDef<TInput, TUser>
+): NotificationBuilder<TInput, TUser> {
+	if (!def?.name) throw new Error('defineNotification: name is required');
+	const builder = ((input: TInput) => ({
+		__notification: true as const,
+		name: def.name,
+		run: (user: TUser) => deliverNotification(def, input, user)
+	})) as NotificationBuilder<TInput, TUser>;
+	builder.def = def;
+	return builder;
+}
+
+async function deliverNotification<TInput, TUser>(
+	def: NotificationDef<TInput, TUser>,
+	input: TInput,
+	user: TUser
+): Promise<NotificationRecord | null> {
+	const via = (def.via ? def.via(user, input) : ['database']).filter(
+		Boolean
+	) as NotificationChannel[];
+	let record: NotificationRecord | null = null;
+
+	if (via.includes('database')) {
+		const data = def.database
+			? await def.database({ data: input, user })
+			: { title: def.name, type: def.name };
+		record = {
+			id: makeId(),
+			type: data.type ?? def.name,
+			notifiableId: getNotifiableId(user),
+			channels: via,
+			title: data.title,
+			body: data.body,
+			actionUrl: data.actionUrl,
+			metadata: data.metadata,
+			createdAt: new Date()
+		};
+		store.unshift(record);
+	}
+
+	if (via.includes('mail') && def.mail) {
+		const msg = await def.mail({ data: input, user });
+		const to = msg.to ?? (user as any)?.email;
+		if (to) await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
+	}
+
+	return record;
+}
+
+let laterJob: ReturnType<typeof defineJob<any, void>> | null = null;
+function getLaterJob() {
+	if (!laterJob) {
+		laterJob = defineJob({
+			name: '__notification_later__',
+			async handle({ data }) {
+				const payload = data as { notification: BuiltNotification<any>; user: any };
+				await payload.notification.run(payload.user);
+			}
+		});
+	}
+	return laterJob;
+}
+
+export async function notify<TUser>(
+	user: TUser,
+	notification: BuiltNotification<TUser>
+): Promise<NotificationRecord | null> {
+	return notification.run(user);
+}
+
+notify.later = async <TUser>(
+	user: TUser,
+	notification: BuiltNotification<TUser>,
+	options?: { delay?: string | number; queue?: string }
+) => {
+	await getLaterJob().dispatch({ notification, user } as any, options);
 };
 
-/**
- * Configure the notification system
- */
-export function configureNotifications(config: NotificationConfig): void {
-	notificationConfig = { ...notificationConfig, ...config };
-}
-
-/**
- * Register a channel handler
- */
-export function registerChannel(
-	name: string,
-	handler: (notification: Notification, recipient: NotificationRecipient) => Promise<void>
-): void {
-	channelHandlers.set(name, handler);
-}
-
-/**
- * Send a notification to a recipient
- */
-export async function notify(
-	recipient: NotificationRecipient,
-	notification: Omit<Notification, 'id' | 'createdAt'>
-): Promise<Notification> {
-	const fullNotification: Notification = {
-		...notification,
-		id: crypto.randomUUID(),
-		createdAt: new Date()
-	};
-
-	// Store notification
-	notifications.push(fullNotification);
-
-	// Dispatch to each channel
-	for (const channel of notification.channels) {
-		const handler = channelHandlers.get(channel);
-		if (handler) {
-			try {
-				await handler(fullNotification, recipient);
-			} catch (error) {
-				console.error(`🔔 [Notifications] Failed to send via '${channel}':`, error);
-			}
-		} else {
-			console.warn(
-				`🔔 [Notifications] No handler for channel '${channel}'. Notification stored but not delivered.`
-			);
+export function notificationsFor(userId: string) {
+	const items = () => store.filter((n) => n.notifiableId === String(userId));
+	return {
+		async get() {
+			return items();
+		},
+		unread() {
+			return {
+				async get() {
+					return items().filter((n) => !n.readAt);
+				},
+				async count() {
+					return items().filter((n) => !n.readAt).length;
+				}
+			};
+		},
+		async unreadCount() {
+			return items().filter((n) => !n.readAt).length;
+		},
+		async paginate({ page = 1, perPage = 20 } = {}) {
+			const all = items();
+			const total = all.length;
+			const start = (page - 1) * perPage;
+			const data = all.slice(start, start + perPage);
+			return {
+				data,
+				total,
+				unreadCount: all.filter((n) => !n.readAt).length,
+				page,
+				perPage,
+				lastPage: Math.max(1, Math.ceil(total / perPage))
+			};
 		}
-	}
-
-	return fullNotification;
+	};
 }
 
-/**
- * Get notifications for a user
- */
-export async function getNotifications(
-	userId: string,
-	options: { unreadOnly?: boolean; limit?: number } = {}
-): Promise<Notification[]> {
-	// TODO: Implement database-backed notification retrieval
-	console.warn(`🔔 [Notifications] Database retrieval not yet implemented.`);
-	return notifications
-		.filter((n) => {
-			if (options.unreadOnly && n.readAt) return false;
-			return true;
-		})
-		.slice(0, options.limit || 50);
+export const notifications = {
+	for: notificationsFor
+};
+
+export async function markRead(notificationId: string): Promise<void> {
+	const n = store.find((x) => x.id === notificationId);
+	if (n && !n.readAt) n.readAt = new Date();
 }
 
-/**
- * Mark a notification as read
- */
-export async function markAsRead(notificationId: string): Promise<void> {
-	const notification = notifications.find((n) => n.id === notificationId);
-	if (notification) {
-		notification.readAt = new Date();
-	}
+export async function markAllRead(userId: string): Promise<void> {
+	for (const n of store) if (n.notifiableId === String(userId) && !n.readAt) n.readAt = new Date();
 }
 
-/**
- * Mark all notifications as read for a user
- */
-export async function markAllAsRead(userId: string): Promise<void> {
-	// TODO: Filter by userId when backed by database
-	notifications.forEach((n) => {
-		if (!n.readAt) n.readAt = new Date();
-	});
+export function getNotificationStore(): readonly NotificationRecord[] {
+	return store;
 }
 
-/**
- * Get unread notification count
- */
-export async function unreadCount(userId: string): Promise<number> {
-	return notifications.filter((n) => !n.readAt).length;
+export function __resetNotificationsForTests(): void {
+	store.length = 0;
+	laterJob = null;
 }
