@@ -201,7 +201,7 @@ What it does:
 - Removes only generated schema files so the next dev run regenerates them cleanly for the new dialect.
 - Updates `drizzle.config.ts` for the target dialect and prints next steps.
 
-After switching, update `DATABASE_URL` for the target database, run `omni dev` (or `vp dev`) to regenerate, then run `omni db push` or `omni db migrate`.
+After switching, update `DATABASE_URL` for the target database, run `omni dev` (or `vp dev`) to regenerate, then run `omni db push` or `omni db migrate`. For remote Turso/libsql, also set `DATABASE_AUTH_TOKEN`.
 
 ---
 

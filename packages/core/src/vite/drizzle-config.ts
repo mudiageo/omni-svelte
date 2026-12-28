@@ -85,7 +85,7 @@ function buildDrizzleConfigContent(
 		? []
 		: [`if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set');`, ``];
 	const credentialsLine = isSqlite
-		? `\tdbCredentials: { url: process.env.DATABASE_URL ?? '${sqliteFallbackUrl ?? DEFAULT_SQLITE_URL}' },`
+		? `\tdbCredentials: { url: process.env.DATABASE_URL ?? '${sqliteFallbackUrl ?? DEFAULT_SQLITE_URL}', ...(process.env.DATABASE_AUTH_TOKEN ? { authToken: process.env.DATABASE_AUTH_TOKEN } : {}) },`
 		: `\tdbCredentials: { url: process.env.DATABASE_URL },`;
 
 	return [

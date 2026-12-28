@@ -519,7 +519,7 @@ function buildDrizzleConfigContentWithSchemaField(
 		? []
 		: [`if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set');`, ``];
 	const credentialsLine = isSqlite
-		? `\tdbCredentials: { url: process.env.DATABASE_URL ?? '${sqliteFallbackUrl ?? 'file:./data/local.db'}' },`
+		? `\tdbCredentials: { url: process.env.DATABASE_URL ?? '${sqliteFallbackUrl ?? 'file:./data/local.db'}', ...(process.env.DATABASE_AUTH_TOKEN ? { authToken: process.env.DATABASE_AUTH_TOKEN } : {}) },`
 		: `\tdbCredentials: { url: process.env.DATABASE_URL },`;
 
 	return [
@@ -643,6 +643,11 @@ async function runDbSwitch(cwd: string, config?: string, dialectArg?: string) {
 				: 'postgres://user:password@localhost:5432/mydb';
 	log.info('Next steps:');
 	log.info(`  1. Set ${pc.bold('DATABASE_URL')} for ${target} (example: ${pc.cyan(nextUrl)})`);
+	if (target === 'sqlite') {
+		log.info(
+			`     For remote Turso/libsql, also set ${pc.bold('DATABASE_AUTH_TOKEN')} (and use a libsql:// URL).`
+		);
+	}
 	log.info(
 		`  2. Run ${pc.cyan('omni dev')} (or ${pc.cyan('vp dev')}) to regenerate schemas/models for the new dialect`
 	);

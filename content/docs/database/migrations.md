@@ -105,7 +105,7 @@ omni db switch sqlite
 
 The command validates that `drizzle.config.ts` is omni-managed, backs up generated schema artifacts (such as `.omni/auth-schema.ts` and the generated Drizzle schema output), removes generated schema files for a clean regeneration, and updates `drizzle.config.ts` for the target dialect. It does not migrate data.
 
-After switching, update `DATABASE_URL`, run `omni dev` (or `vp dev`) to regenerate schemas/models, then run `omni db push` or `omni db migrate` against the target database.
+After switching, update `DATABASE_URL`, run `omni dev` (or `vp dev`) to regenerate schemas/models, then run `omni db push` or `omni db migrate` against the target database. For remote Turso/libsql, also set `DATABASE_AUTH_TOKEN`.
 
 ## Rolling back
 
