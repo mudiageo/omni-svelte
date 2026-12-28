@@ -305,6 +305,29 @@ export async function enqueue<T>(
 	return job;
 }
 
+const cronTimers: Array<ReturnType<typeof setInterval>> = [];
+function parseCronToMs(expr: string): number | null {
+	const m = expr.match(/^@every\s+(\d+)(ms|s|m|h|d)$/);
+	if (m) return toMs(`${m[1]}${m[2]}` as any);
+	const min = expr.match(/^\*\/(\d+)\s+\*\s+\*\s+\*\s+\*$/);
+	if (min) return Number(min[1]) * 60_000;
+	return null;
+}
+export function registerCron(name: string, expr: string, input: any = {}) {
+	const ms = parseCronToMs(expr);
+	if (!ms) {
+		console.warn(
+			`[omni] cron '${expr}' for job '${name}' not scheduled (unsupported). Use @every 5m or */5 * * * *.`
+		);
+		return () => {};
+	}
+	const t = setInterval(() => {
+		void enqueue(name, input).catch(console.error);
+	}, ms);
+	cronTimers.push(t);
+	return () => clearInterval(t);
+}
+
 export function defineJob<
 	TSchema extends { parse: (input: unknown) => any } | undefined = undefined,
 	TResult = unknown
@@ -314,24 +337,33 @@ export function defineJob<
 		'schema'
 	> & {
 		schema?: TSchema;
+		cron?: string;
+		cronInput?: TSchema extends { parse: (input: unknown) => infer T } ? T : unknown;
 	}
-): JobHandle<TSchema extends { parse: (input: unknown) => infer T } ? T : unknown, TResult> {
+): JobHandle<TSchema extends { parse: (input: unknown) => infer T } ? T : unknown, TResult> & {
+	options: any;
+} {
 	type TInput = TSchema extends { parse: (input: unknown) => infer T } ? T : unknown;
-	const definition = def as unknown as JobDefinition<TInput, TResult>;
+	const definition = def as unknown as JobDefinition<TInput, TResult> & {
+		cron?: string;
+		cronInput?: any;
+	};
 	if (!definition.name) throw new Error('defineJob: name is required');
 	if (typeof definition.handle !== 'function')
 		throw new Error(`defineJob(${definition.name}): handle is required`);
 	handlers.set(definition.name, definition as JobDefinition<any, any>);
+	if (definition.cron) registerCron(definition.name, definition.cron, definition.cronInput ?? {});
 
 	return {
 		name: definition.name,
+		options: definition,
 		dispatch: (data: TInput, options?: JobDispatchOptions) =>
 			enqueue<TInput>(definition.name, data, options),
 		dispatchMany: async (items: TInput[], options?: JobDispatchOptions) =>
 			Promise.all(items.map((item) => enqueue<TInput>(definition.name, item, options))),
 		enqueue: (data: TInput, options?: JobDispatchOptions) =>
 			enqueue<TInput>(definition.name, data, options)
-	};
+	} as any;
 }
 
 // Low-level compat API (old stub)
@@ -359,12 +391,55 @@ export function getQueueStatus(): {
 }
 
 /** Test helper: clear in-memory queue state. */
+export async function processPendingJobsOnce({
+	queues,
+	concurrency = 1
+}: { queues?: string[]; concurrency?: number } = {}) {
+	let ran = 0;
+	for (const id of [...pending]) {
+		if (ran >= concurrency) break;
+		const job = jobs.get(id);
+		if (!job || job.status !== 'pending') continue;
+		if (queues && !queues.includes(job.queue)) continue;
+		if (job.availableAt.getTime() > Date.now()) continue;
+		await runJob(id);
+		ran++;
+	}
+	return ran;
+}
+
+export function chain(...steps: Array<{ name: string; data: any; options?: JobDispatchOptions }>) {
+	return {
+		async dispatch() {
+			let last: any = null;
+			for (const step of steps) {
+				const record = await enqueue(
+					step.name,
+					{ ...(step.data ?? {}), __chainPrev: last },
+					step.options
+				);
+				await drainQueue();
+				last = jobs.get(record.id);
+			}
+			return last;
+		}
+	};
+}
+
+export async function batch<T>(name: string, items: T[], options: JobDispatchOptions = {}) {
+	const records = await Promise.all(items.map((item) => enqueue(name, item, options)));
+	return { records, size: records.length };
+}
+
 export function __resetQueueForTests(): void {
 	jobs.clear();
 	pending.length = 0;
 	active.clear();
 	recentUnique.clear();
 	handlers.clear();
+	for (const t of cronTimers) clearInterval(t);
+	cronTimers.length = 0;
 	config = { default: 'default', driver: 'memory', concurrency: 1 };
 	draining = null;
+	wake = null;
 }

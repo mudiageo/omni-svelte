@@ -129,3 +129,18 @@ describe('queue (memory)', () => {
 		expect(seen).toEqual([{ x: 1 }]);
 	});
 });
+
+it('supports batch dispatch', async () => {
+	const seen: number[] = [];
+	defineJob({
+		name: 'batch',
+		schema: z.object({ n: z.number() }),
+		handle: async ({ data }) => {
+			seen.push(data.n);
+		}
+	});
+	const { batch } = await import('../../queue/index.js');
+	await batch('batch', [{ n: 1 }, { n: 2 }]);
+	await drainQueue();
+	expect(seen.sort()).toEqual([1, 2]);
+});
