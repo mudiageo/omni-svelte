@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { cache } from '../../cache/index.js';
 import { RateLimitError } from '../../errors.js';
+import { parseDuration } from '../../utils/duration.js';
 
 export interface RateLimitConfig {
 	/**
@@ -20,30 +21,14 @@ export interface RateLimitConfig {
 
 /**
  * Parses a human-readable duration string into seconds.
- * Supports: s (seconds), m (minutes), h (hours), d (days).
+ * Supports: ms/s/m/h/d (or a number as seconds).
  */
 export function parseWindow(window: string | number): number {
 	if (typeof window === 'number') return window;
-
-	const match = window.match(/^(\d+)([smhd])$/);
-	if (!match) {
+	try {
+		return Math.floor(parseDuration(window) / 1000);
+	} catch {
 		throw new Error(`Invalid rate limit window format: ${window}`);
-	}
-
-	const value = parseInt(match[1], 10);
-	const unit = match[2];
-
-	switch (unit) {
-		case 's':
-			return value;
-		case 'm':
-			return value * 60;
-		case 'h':
-			return value * 3600;
-		case 'd':
-			return value * 86400;
-		default:
-			throw new Error(`Invalid rate limit window format: ${window}`);
 	}
 }
 

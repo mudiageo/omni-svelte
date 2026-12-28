@@ -1,0 +1,82 @@
+export type Duration = string | number;
+
+export interface QueueConfig {
+	default?: string;
+	driver?: 'memory' | 'redis' | 'database';
+	concurrency?: number;
+}
+
+export interface JobDispatchOptions {
+	queue?: string;
+	delay?: Duration;
+	priority?: number;
+	attempts?: number;
+	backoff?: number | { type?: 'fixed' | 'exponential'; delay: Duration };
+	timeout?: Duration;
+	uniqueFor?: Duration;
+}
+
+export interface JobRecord<T = unknown> {
+	id: string;
+	name: string;
+	data: T;
+	queue: string;
+	status: 'pending' | 'processing' | 'completed' | 'failed';
+	attempts: number;
+	maxAttempts: number;
+	priority: number;
+	timeoutMs?: number;
+	backoffMs: number;
+	backoffType: 'fixed' | 'exponential';
+	createdAt: Date;
+	availableAt: Date;
+	processedAt?: Date;
+	completedAt?: Date;
+	failedAt?: Date;
+	error?: string;
+	uniqueKey?: string;
+}
+
+export interface JobContext<T = unknown> {
+	data: T;
+	job: JobRecord<T>;
+	attempt: number;
+	signal: AbortSignal;
+}
+
+export interface JobDefinition<TInput = unknown, TResult = unknown> {
+	name: string;
+	queue?: string;
+	schema?: { parse: (input: unknown) => TInput };
+	attempts?: number;
+	backoff?: number | { type?: 'fixed' | 'exponential'; delay: Duration };
+	timeout?: Duration;
+	uniqueFor?: Duration;
+	handle: (ctx: JobContext<TInput>) => Promise<TResult> | TResult;
+	failed?: (ctx: {
+		data: TInput;
+		error: unknown;
+		attempts: number;
+		job: JobRecord<TInput>;
+	}) => Promise<void> | void;
+	completed?: (ctx: {
+		data: TInput;
+		result: TResult;
+		job: JobRecord<TInput>;
+	}) => Promise<void> | void;
+}
+
+export interface JobHandle<TInput = unknown, TResult = unknown> {
+	name: string;
+	dispatch: (data: TInput, options?: JobDispatchOptions) => Promise<JobRecord<TInput>>;
+	dispatchMany: (items: TInput[], options?: JobDispatchOptions) => Promise<JobRecord<TInput>[]>;
+	enqueue: (data: TInput, options?: JobDispatchOptions) => Promise<JobRecord<TInput>>;
+}
+
+export interface QueueDriver {
+	name: string;
+	enqueue<T>(job: JobRecord<T>): Promise<void>;
+	/** Optional: drain/process pending jobs (used by memory driver/tests). */
+	processNext?: () => Promise<boolean>;
+	size?: () => number;
+}

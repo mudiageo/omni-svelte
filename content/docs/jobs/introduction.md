@@ -1,36 +1,62 @@
 ---
-title: Jobs
-description: The jobs feature is planned for a future OmniSvelte release.
-section: Planned Features
+title: Jobs & Queue
+description: Background jobs with a zero-config memory driver, typed payloads, retries, delays, and timeouts.
+section: Jobs
 order: 1
-label: soon
 ---
 
-# Jobs _(Planned)_
+# Jobs & Queue
 
-This feature is on the OmniSvelte roadmap and is not yet implemented.
+OmniSvelte jobs give you a small, typed API for background work.
 
-See the [public roadmap](/docs/roadmap) for the target release and design notes.
+- **Zero config by default** — the in-memory driver works out of the box in development/tests.
+- **Typed payloads** — provide a schema (Zod/Standard Schema-like `parse`) and `data` is inferred.
+- **Simple API** — define a job once, dispatch it anywhere.
+- **Capable when needed** — retries, backoff, delays, timeouts, priority, and dedupe.
 
-## What's planned
+## Quick start
 
-- Background job queue (BullMQ / in-process fallback)
-- Cron-style scheduled tasks
-- `omni generate job <name>` scaffolding
-- Job retry, timeout, and concurrency configuration
-- `omni queue:work` runner command
+```ts
+// src/lib/jobs/send-welcome-email.ts
+import { defineJob } from 'omni-svelte/queue';
+import { z } from 'zod';
 
-## Proposed API
-
-```js
-// vite.config.ts (proposed)
-omni: {
-	jobs: {
-		enabled: true;
-	}
-}
+export const sendWelcomeEmail = defineJob({
+  name: 'send-welcome-email',
+  queue: 'emails',
+  schema: z.object({
+    userId: z.string(),
+    email: z.email(),
+    name: z.string()
+  }),
+  async handle({ data }) {
+    // send the email
+    console.log('Welcome', data.email);
+  }
+});
 ```
 
-## Want to help build this?
+Dispatch it:
 
-Open a [GitHub Discussion](https://github.com/mudiageo/omni-svelte/discussions) to share ideas or contribute to the design.
+```ts
+import { sendWelcomeEmail } from '$lib/jobs/send-welcome-email';
+
+await sendWelcomeEmail.dispatch({
+  userId: user.id,
+  email: user.email,
+  name: user.name
+});
+```
+
+No queue config is required. By default jobs run with the in-memory driver.
+
+## What runs where
+
+- **Memory driver (default):** runs jobs in-process. Great for local dev and tests.
+- **Redis/database drivers:** planned next (same job API, different driver).
+
+## Next
+
+- [Defining jobs](./defining-jobs)
+- [Dispatching jobs](./dispatching)
+- [Configuration & drivers](./configuration)

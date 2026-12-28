@@ -1,162 +1,370 @@
-/**
- * Omni Queue - Background job processing
- *
- * Provides a unified API for dispatching and processing background jobs
- * with support for multiple backends (in-memory, Redis, database, etc.)
- */
+import { parseDuration } from '../utils/duration.js';
+import { ValidationError, JobMaxAttemptsError, JobTimeoutError } from '../errors.js';
+import type {
+	Duration,
+	JobContext,
+	JobDefinition,
+	JobDispatchOptions,
+	JobHandle,
+	JobRecord,
+	QueueConfig
+} from './types.js';
 
-// Types
-export interface QueueConfig {
-	driver: 'memory' | 'redis' | 'database';
-	defaultQueue?: string;
-	concurrency?: number;
-	redis?: {
-		host: string;
-		port: number;
-		password?: string;
-		db?: number;
-	};
-}
+export type {
+	Duration,
+	JobContext,
+	JobDefinition,
+	JobDispatchOptions,
+	JobHandle,
+	JobRecord,
+	QueueConfig
+} from './types.js';
 
-export interface JobOptions {
-	queue?: string;
-	delay?: number; // Delay in ms before processing
-	priority?: number; // Higher = processed first
-	attempts?: number; // Max retry attempts
-	backoff?: number; // Backoff delay between retries in ms
-	timeout?: number; // Max execution time in ms
-}
-
-export interface Job<T = any> {
-	id: string;
-	name: string;
-	data: T;
-	queue: string;
-	status: 'pending' | 'processing' | 'completed' | 'failed';
-	attempts: number;
-	maxAttempts: number;
-	createdAt: Date;
-	processedAt?: Date;
-	completedAt?: Date;
-	failedAt?: Date;
-	error?: string;
-}
-
-export type JobHandler<T = any> = (job: Job<T>) => Promise<void>;
-
-// Job registry
-const jobHandlers = new Map<string, JobHandler>();
-const pendingJobs: Job[] = [];
-
-let queueConfig: QueueConfig = {
+let config: Required<Pick<QueueConfig, 'default' | 'driver' | 'concurrency'>> = {
+	default: 'default',
 	driver: 'memory',
-	defaultQueue: 'default',
 	concurrency: 1
 };
 
-/**
- * Configure the queue system
- */
-export function configureQueue(config: QueueConfig): void {
-	queueConfig = { ...queueConfig, ...config };
-}
+const handlers = new Map<string, JobDefinition<any, any>>();
+const jobs = new Map<string, JobRecord<any>>();
+const pending: string[] = [];
+const active = new Set<string>();
+const recentUnique = new Map<string, { expiresAt: number; jobId: string }>(); // uniqueKey -> reservation
+let draining: Promise<void> | null = null;
+let wake: (() => void) | null = null;
 
-/**
- * Define a job handler
- */
-export function defineJob<T = any>(name: string, handler: JobHandler<T>): void {
-	jobHandlers.set(name, handler as JobHandler);
-}
-
-/**
- * Dispatch a job to the queue
- */
-export async function dispatch<T = any>(
-	name: string,
-	data: T,
-	options: JobOptions = {}
-): Promise<Job<T>> {
-	const job: Job<T> = {
-		id: crypto.randomUUID(),
-		name,
-		data,
-		queue: options.queue || queueConfig.defaultQueue || 'default',
-		status: 'pending',
-		attempts: 0,
-		maxAttempts: options.attempts || 3,
-		createdAt: new Date()
-	};
-
-	if (queueConfig.driver === 'memory') {
-		pendingJobs.push(job as Job);
-		console.log(`📋 [Queue] Job dispatched: ${name} (${job.id})`);
-
-		// Process immediately in memory mode (with optional delay)
-		if (options.delay) {
-			setTimeout(() => processJob(job as Job), options.delay);
-		} else {
-			// Process on next tick to allow synchronous code to complete
-			queueMicrotask(() => processJob(job as Job));
-		}
-	} else {
-		// TODO: Implement Redis/database drivers
-		console.warn(`📋 [Queue] Driver '${queueConfig.driver}' not yet implemented.`);
+function wakeDrain() {
+	if (wake) {
+		const w = wake;
+		wake = null;
+		w();
 	}
-
-	return job;
 }
 
-/**
- * Process a single job (internal)
- */
-async function processJob(job: Job): Promise<void> {
-	const handler = jobHandlers.get(job.name);
+function toMs(value: Duration | undefined, fallback = 0): number {
+	if (value === undefined) return fallback;
+	return parseDuration(value);
+}
 
-	if (!handler) {
-		console.error(`📋 [Queue] No handler registered for job: ${job.name}`);
+function backoffMs(backoff: JobDefinition['backoff'], attempt: number): number {
+	if (backoff === undefined) return Math.min(1000 * attempt, 30_000);
+	if (typeof backoff === 'number') return backoff;
+	const base = toMs(backoff.delay, 1000);
+	return backoff.type === 'exponential' ? base * Math.max(1, 2 ** (attempt - 1)) : base;
+}
+
+function normalizeBackoff(backoff: JobDefinition['backoff']): {
+	backoffMs: number;
+	backoffType: 'fixed' | 'exponential';
+} {
+	if (backoff === undefined) return { backoffMs: 1000, backoffType: 'fixed' };
+	if (typeof backoff === 'number') return { backoffMs: backoff, backoffType: 'fixed' };
+	return {
+		backoffMs: toMs(backoff.delay, 1000),
+		backoffType: backoff.type ?? 'fixed'
+	};
+}
+
+function stableStringify(value: unknown): string {
+	if (value === null || typeof value !== 'object') return JSON.stringify(value);
+	if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+	const obj = value as Record<string, unknown>;
+	const keys = Object.keys(obj).sort();
+	return `{${keys.map((k) => JSON.stringify(k) + ':' + stableStringify(obj[k])).join(',')}}`;
+}
+
+function makeUniqueKey(name: string, data: unknown): string {
+	return `${name}:${stableStringify(data)}`;
+}
+
+function parseSchema<T>(name: string, schema: JobDefinition<T, any>['schema'], data: unknown): T {
+	if (!schema) return data as T;
+	try {
+		return schema.parse(data);
+	} catch (err: any) {
+		const issues = Array.isArray(err?.issues)
+			? err.issues.map((i: any) => ({
+					path: Array.isArray(i.path) ? i.path : [],
+					message: String(i.message ?? 'Invalid')
+				}))
+			: [{ path: [], message: err instanceof Error ? err.message : String(err) }];
+		throw new ValidationError(issues);
+	}
+}
+
+export function configureQueue(next: QueueConfig): void {
+	config = {
+		default: next.default ?? config.default,
+		driver: next.driver ?? config.driver,
+		concurrency: next.concurrency ?? config.concurrency
+	};
+}
+
+export function getQueueConfig(): Readonly<typeof config> {
+	return config;
+}
+
+function scheduleDrain(): void {
+	if (config.driver !== 'memory') return;
+	if (!draining) {
+		draining = (async () => {
+			try {
+				await drainQueue();
+			} finally {
+				draining = null;
+				if (pending.some((id) => jobs.get(id)?.status === 'pending')) scheduleDrain();
+			}
+		})();
+	}
+}
+
+export async function drainQueue(): Promise<void> {
+	// Process until no pending jobs are available now.
+	// eslint-disable-next-line no-constant-condition
+	while (true) {
+		const now = Date.now();
+		const nextId = pending.find((id) => {
+			const job = jobs.get(id);
+			return job && job.status === 'pending' && job.availableAt.getTime() <= now && !active.has(id);
+		});
+		if (!nextId) {
+			// If there are delayed jobs, wait for the earliest one.
+			const delayed = pending
+				.map((id) => jobs.get(id))
+				.filter((j): j is JobRecord<any> => !!j && j.status === 'pending')
+				.sort((a, b) => a.availableAt.getTime() - b.availableAt.getTime())[0];
+			if (!delayed) return;
+			const waitMs = delayed.availableAt.getTime() - Date.now();
+			if (waitMs > 0) {
+				await new Promise<void>((resolve) => {
+					const t = setTimeout(() => {
+						if (wake === resolve) wake = null;
+						resolve();
+					}, waitMs);
+					wake = () => {
+						clearTimeout(t);
+						wake = null;
+						resolve();
+					};
+				});
+			}
+			continue;
+		}
+		await runJob(nextId);
+	}
+}
+
+async function runJob(jobId: string): Promise<void> {
+	const job = jobs.get(jobId);
+	if (!job || job.status !== 'pending') return;
+	const def = handlers.get(job.name);
+	if (!def) {
 		job.status = 'failed';
-		job.error = `No handler for job: ${job.name}`;
+		job.failedAt = new Date();
+		job.error = `No handler registered for job: ${job.name}`;
 		return;
 	}
 
 	job.status = 'processing';
 	job.processedAt = new Date();
-	job.attempts++;
+	job.attempts += 1;
+	active.add(jobId);
 
+	const controller = new AbortController();
+	let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+	const timeoutMs = job.timeoutMs;
 	try {
-		await handler(job);
+		const timeoutPromise = timeoutMs
+			? new Promise<never>((_, reject) => {
+					timeoutHandle = setTimeout(() => {
+						controller.abort();
+						reject(new JobTimeoutError(job.name, timeoutMs));
+					}, timeoutMs);
+				})
+			: null;
+
+		const resultPromise = Promise.resolve(
+			def.handle({
+				data: job.data,
+				job,
+				attempt: job.attempts,
+				signal: controller.signal
+			} as JobContext<any>)
+		);
+		const result = timeoutPromise
+			? await Promise.race([resultPromise, timeoutPromise])
+			: await resultPromise;
+
 		job.status = 'completed';
 		job.completedAt = new Date();
-		console.log(`✅ [Queue] Job completed: ${job.name} (${job.id})`);
+		active.delete(jobId);
+		removePending(jobId);
+		await def.completed?.({ data: job.data, result, job });
 	} catch (error) {
+		active.delete(jobId);
 		if (job.attempts < job.maxAttempts) {
 			job.status = 'pending';
-			console.warn(
-				`⚠️ [Queue] Job failed, retrying (${job.attempts}/${job.maxAttempts}): ${job.name}`
-			);
-			setTimeout(() => processJob(job), 1000 * job.attempts); // exponential backoff
-		} else {
-			job.status = 'failed';
-			job.failedAt = new Date();
-			job.error = error instanceof Error ? error.message : String(error);
-			console.error(`❌ [Queue] Job failed permanently: ${job.name} (${job.id}): ${job.error}`);
+			const delay =
+				job.backoffType === 'exponential'
+					? job.backoffMs * Math.max(1, 2 ** (job.attempts - 1))
+					: job.backoffMs;
+			job.availableAt = new Date(Date.now() + delay);
+			scheduleDrain();
+			return;
 		}
+
+		job.status = 'failed';
+		job.failedAt = new Date();
+		job.error = error instanceof Error ? error.message : String(error);
+		removePending(jobId);
+		const finalError =
+			error instanceof JobTimeoutError
+				? error
+				: new JobMaxAttemptsError(job.name, job.attempts, error);
+		try {
+			await def.failed?.({ data: job.data, error: finalError, attempts: job.attempts, job });
+		} finally {
+			// swallow failed hook error; original failure is represented in job record
+		}
+	} finally {
+		if (timeoutHandle) clearTimeout(timeoutHandle);
 	}
 }
 
-/**
- * Get the current queue status
- */
+function removePending(jobId: string): void {
+	const idx = pending.indexOf(jobId);
+	if (idx >= 0) pending.splice(idx, 1);
+}
+
+export async function enqueue<T>(
+	name: string,
+	data: T,
+	options: JobDispatchOptions = {}
+): Promise<JobRecord<T>> {
+	const def = handlers.get(name);
+	if (!def && config.driver !== 'memory') {
+		// For non-memory drivers we may enqueue by name; for now keep simple.
+	}
+	const parsed = def ? parseSchema(name, def.schema, data) : data;
+	const now = Date.now();
+	const uniqueForMs =
+		options.uniqueFor !== undefined
+			? toMs(options.uniqueFor)
+			: def?.uniqueFor !== undefined
+				? toMs(def.uniqueFor)
+				: undefined;
+	const uniqueKey = uniqueForMs ? makeUniqueKey(name, parsed) : undefined;
+	if (uniqueKey) {
+		const reserved = recentUnique.get(uniqueKey);
+		if (reserved && reserved.expiresAt > now) {
+			const existing = jobs.get(reserved.jobId);
+			if (existing) return existing as JobRecord<T>;
+		}
+	}
+
+	const attempts = options.attempts ?? def?.attempts ?? 3;
+	const backoff = options.backoff ?? def?.backoff;
+	const normalizedBackoff = normalizeBackoff(backoff);
+	const timeout = options.timeout ?? def?.timeout;
+
+	const job: JobRecord<T> = {
+		id: crypto.randomUUID(),
+		name,
+		data: parsed,
+		queue: options.queue ?? def?.queue ?? config.default,
+		status: 'pending',
+		attempts: 0,
+		maxAttempts: Math.max(1, attempts),
+		priority: options.priority ?? 0,
+		timeoutMs: timeout !== undefined ? toMs(timeout) : undefined,
+		backoffMs: normalizedBackoff.backoffMs,
+		backoffType: normalizedBackoff.backoffType,
+		createdAt: new Date(now),
+		availableAt: new Date(now + toMs(options.delay, 0)),
+		uniqueKey
+	};
+	jobs.set(job.id, job as JobRecord<any>);
+	pending.push(job.id);
+	pending.sort((a, b) => (jobs.get(b)?.priority ?? 0) - (jobs.get(a)?.priority ?? 0));
+	if (uniqueKey && uniqueForMs) {
+		recentUnique.set(uniqueKey, { expiresAt: now + uniqueForMs, jobId: job.id });
+	}
+
+	if (config.driver === 'memory') {
+		wakeDrain();
+		scheduleDrain();
+	} else {
+		console.warn(
+			`[omni] queue driver '${config.driver}' not implemented yet; job '${name}' was enqueued in memory only.`
+		);
+		wakeDrain();
+		scheduleDrain();
+	}
+
+	return job;
+}
+
+export function defineJob<
+	TSchema extends { parse: (input: unknown) => any } | undefined = undefined,
+	TResult = unknown
+>(
+	def: Omit<
+		JobDefinition<TSchema extends { parse: (input: unknown) => infer T } ? T : unknown, TResult>,
+		'schema'
+	> & {
+		schema?: TSchema;
+	}
+): JobHandle<TSchema extends { parse: (input: unknown) => infer T } ? T : unknown, TResult> {
+	type TInput = TSchema extends { parse: (input: unknown) => infer T } ? T : unknown;
+	const definition = def as unknown as JobDefinition<TInput, TResult>;
+	if (!definition.name) throw new Error('defineJob: name is required');
+	if (typeof definition.handle !== 'function')
+		throw new Error(`defineJob(${definition.name}): handle is required`);
+	handlers.set(definition.name, definition as JobDefinition<any, any>);
+
+	return {
+		name: definition.name,
+		dispatch: (data: TInput, options?: JobDispatchOptions) =>
+			enqueue<TInput>(definition.name, data, options),
+		dispatchMany: async (items: TInput[], options?: JobDispatchOptions) =>
+			Promise.all(items.map((item) => enqueue<TInput>(definition.name, item, options))),
+		enqueue: (data: TInput, options?: JobDispatchOptions) =>
+			enqueue<TInput>(definition.name, data, options)
+	};
+}
+
+// Low-level compat API (old stub)
+export async function dispatch<T = any>(
+	name: string,
+	data: T,
+	options: JobDispatchOptions = {}
+): Promise<JobRecord<T>> {
+	return enqueue(name, data, options);
+}
+
 export function getQueueStatus(): {
 	pending: number;
 	processing: number;
 	completed: number;
 	failed: number;
 } {
+	const all = [...jobs.values()];
 	return {
-		pending: pendingJobs.filter((j) => j.status === 'pending').length,
-		processing: pendingJobs.filter((j) => j.status === 'processing').length,
-		completed: pendingJobs.filter((j) => j.status === 'completed').length,
-		failed: pendingJobs.filter((j) => j.status === 'failed').length
+		pending: all.filter((j) => j.status === 'pending').length,
+		processing: all.filter((j) => j.status === 'processing').length,
+		completed: all.filter((j) => j.status === 'completed').length,
+		failed: all.filter((j) => j.status === 'failed').length
 	};
+}
+
+/** Test helper: clear in-memory queue state. */
+export function __resetQueueForTests(): void {
+	jobs.clear();
+	pending.length = 0;
+	active.clear();
+	recentUnique.clear();
+	handlers.clear();
+	config = { default: 'default', driver: 'memory', concurrency: 1 };
+	draining = null;
 }
