@@ -95,6 +95,18 @@ drizzle/
       0000_snapshot.json ← schema snapshots for diffing
 ```
 
+## Switching database dialects
+
+Use the CLI when moving a project between PostgreSQL, MySQL, and SQLite:
+
+```bash
+omni db switch sqlite
+```
+
+The command validates that `drizzle.config.ts` is omni-managed, backs up generated schema artifacts (such as `.omni/auth-schema.ts` and the generated Drizzle schema output), removes generated schema files for a clean regeneration, and updates `drizzle.config.ts` for the target dialect. It does not migrate data.
+
+After switching, update `DATABASE_URL`, run `omni dev` (or `vp dev`) to regenerate schemas/models, then run `omni db push` or `omni db migrate` against the target database.
+
 ## Rolling back
 
 Drizzle Kit doesn't auto-generate rollbacks. Write a down migration manually or use `db:drop` to remove a specific migration from the journal:

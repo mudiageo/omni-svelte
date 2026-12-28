@@ -169,8 +169,8 @@ ${pc.bold('Examples:')}
 	});
 
 program
-	.command('db [action]')
-	.description('Run Drizzle database tasks (push, pull, generate, migrate, seed, studio)')
+	.command('db [action] [target]')
+	.description('Run Drizzle database tasks (push, pull, generate, migrate, seed, studio, switch)')
 	.option('--config <path>', 'Path to drizzle config file')
 	.option('--script <name>', 'Script name for db seed task', 'db:seed')
 	.option('--cwd <path>', 'Working directory', process.cwd())
@@ -181,12 +181,13 @@ program
 ${pc.bold('Examples:')}
   $ omni db push
   $ omni db migrate
+  $ omni db switch sqlite
   $ omni db seed --script db:seed
   $ omni db studio
   $ omni db:migrate
 `
 	)
-	.action(async (action, options) => {
+	.action(async (action, target, options) => {
 		const selectedAction = action ?? (await promptDbAction());
 		if (!selectedAction) return;
 		await runAction(() =>
@@ -195,7 +196,8 @@ ${pc.bold('Examples:')}
 				cwd: options.cwd,
 				config: options.config,
 				script: options.script,
-				dbUrl: options.dbUrl
+				dbUrl: options.dbUrl,
+				dialect: target
 			})
 		);
 	});
@@ -417,6 +419,7 @@ async function promptDbAction() {
 			{ value: 'migrate', label: 'migrate — Run migrations' },
 			{ value: 'generate', label: 'generate — Generate migration files' },
 			{ value: 'check', label: 'check — Validate migration state' },
+			{ value: 'switch', label: 'switch — Switch database dialect and regenerate schemas' },
 			{ value: 'seed', label: 'seed — Run seeder script' },
 			{ value: 'studio', label: 'studio — Open Drizzle Studio' },
 			{ value: 'rollback', label: 'rollback — Guidance on rolling back migrations' },
@@ -438,7 +441,8 @@ async function promptDbAction() {
 		| 'check'
 		| 'migrate'
 		| 'rollback'
-		| 'fresh';
+		| 'fresh'
+		| 'switch';
 }
 
 /**

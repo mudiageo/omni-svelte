@@ -26,18 +26,18 @@ npx omni <command>
 
 ## Command groups
 
-| Group            | Commands                                                                     | Description                     |
-| ---------------- | ---------------------------------------------------------------------------- | ------------------------------- |
-| **Project**      | `init`, `add`                                                                | Scaffold and configure projects |
-| **Generate**     | `generate model\|resource\|auth-page\|email`                                 | Code generators                 |
-| **Database**     | `migrate`, `migrate:rollback`, `migrate:fresh`, `seed`, `db:push`, `db:pull` | Schema and data management      |
-| **Development**  | `serve`, `tinker`                                                            | Dev server and REPL             |
-| **Code Quality** | `lint`, `format`, `test`                                                     | Quality tools                   |
-| **Cache**        | `cache:clear`, `cache:stats`                                                 | Cache management                |
-| **Monitor**      | `monitor:queries`, `monitor:realtime`                                        | Observability                   |
-| **Debug**        | `debug:routes`, `debug:models`, `debug:permissions`, `debug:config`          | Diagnostics                     |
-| **Docs**         | `docs:generate`, `docs:serve`                                                | Documentation                   |
-| **Deploy**       | `build:production`, `deploy`                                                 | Deployment                      |
+| Group            | Commands                                                                               | Description                     |
+| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------- |
+| **Project**      | `init`, `add`                                                                          | Scaffold and configure projects |
+| **Generate**     | `generate model\|resource\|auth-page\|email`                                           | Code generators                 |
+| **Database**     | `db push`, `db pull`, `db generate`, `db migrate`, `db switch`, `db seed`, `db studio` | Schema and data management      |
+| **Development**  | `serve`, `tinker`                                                                      | Dev server and REPL             |
+| **Code Quality** | `lint`, `format`, `test`                                                               | Quality tools                   |
+| **Cache**        | `cache:clear`, `cache:stats`                                                           | Cache management                |
+| **Monitor**      | `monitor:queries`, `monitor:realtime`                                                  | Observability                   |
+| **Debug**        | `debug:routes`, `debug:models`, `debug:permissions`, `debug:config`                    | Diagnostics                     |
+| **Docs**         | `docs:generate`, `docs:serve`                                                          | Documentation                   |
+| **Deploy**       | `build:production`, `deploy`                                                           | Deployment                      |
 
 ---
 
@@ -181,6 +181,27 @@ Introspect an existing database and generate a schema file:
 ```bash
 omni db:pull
 ```
+
+### `omni db switch <dialect>`
+
+Switch the project database dialect (`pg`, `mysql`, or `sqlite`) and prepare generated schema artifacts for a clean regeneration.
+
+```bash
+omni db switch sqlite
+omni db switch pg
+omni db switch mysql
+```
+
+What it does:
+
+- Prompts for a target dialect when omitted.
+- Checks the current dialect (from `drizzle.config.ts` when available).
+- Validates that `drizzle.config.ts` is omni-managed before making changes.
+- Backs up generated schema artifacts (for example `.omni/auth-schema.ts`, `.omni/auth-schema.meta.json`, and the generated Drizzle schema output referenced by config) into `.omni/backups/`.
+- Removes only generated schema files so the next dev run regenerates them cleanly for the new dialect.
+- Updates `drizzle.config.ts` for the target dialect and prints next steps.
+
+After switching, update `DATABASE_URL` for the target database, run `omni dev` (or `vp dev`) to regenerate, then run `omni db push` or `omni db migrate`.
 
 ---
 
