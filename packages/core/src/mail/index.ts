@@ -1,25 +1,20 @@
+import { defineJob } from '../queue/index.js';
+
 /**
- * Omni Mail - Email sending and templating
- *
- * Provides a unified API for sending emails with support for
- * multiple providers (SMTP, Resend, SendGrid, etc.)
+ * Omni Mail - zero-config functional mail API.
+ * Default driver: console (safe for dev; no external deps).
  */
 
-// Types
 export interface MailConfig {
-	provider: 'smtp' | 'resend' | 'sendgrid' | 'postmark' | 'ses' | 'console';
+	provider?: 'console' | 'log' | 'smtp' | 'resend' | 'sendgrid' | 'postmark' | 'ses';
 	from?: string;
 	replyTo?: string;
-	smtp?: {
-		host: string;
-		port: number;
-		secure?: boolean;
-		auth?: {
-			user: string;
-			pass: string;
-		};
-	};
-	apiKey?: string;
+}
+
+export interface MailAttachment {
+	filename: string;
+	content: string | Buffer;
+	contentType?: string;
 }
 
 export interface MailMessage {
@@ -32,137 +27,238 @@ export interface MailMessage {
 	cc?: string | string[];
 	bcc?: string | string[];
 	attachments?: MailAttachment[];
+	headers?: Record<string, string>;
+	tags?: string[];
 }
 
-export interface MailAttachment {
-	filename: string;
-	content: string | Buffer;
-	contentType?: string;
+export interface Mailable<TInput = void> {
+	name: string;
+	queue?: string | null;
+	build: (input: TInput) => MailMessage | Promise<MailMessage>;
 }
 
-export interface SendResult {
-	success: boolean;
-	messageId?: string;
-	error?: string;
+export interface MailableBuilder<TInput = void> {
+	(input: TInput): { __mailable: true; name: string; build: () => Promise<MailMessage> };
+	def: Mailable<TInput>;
 }
 
-// Default config - logs to console in development
-let mailConfig: MailConfig = {
-	provider: 'console'
-};
+let mailConfig: MailConfig = { provider: 'console', from: 'noreply@localhost' };
+const sentMessages: MailMessage[] = [];
 
-/**
- * Configure the mail system
- */
 export function configureMail(config: MailConfig): void {
 	mailConfig = { ...mailConfig, ...config };
 }
 
-/**
- * Send an email
- */
-export async function sendMail(message: MailMessage): Promise<SendResult> {
-	const from = message.from || mailConfig.from || 'noreply@localhost';
+export function getMailConfig(): Readonly<MailConfig> {
+	return mailConfig;
+}
 
-	if (mailConfig.provider === 'console') {
-		console.log('📧 [Mail - Console Provider]');
-		console.log(`   From: ${from}`);
-		console.log(`   To: ${Array.isArray(message.to) ? message.to.join(', ') : message.to}`);
-		console.log(`   Subject: ${message.subject}`);
-		if (message.text) console.log(`   Body: ${message.text.substring(0, 200)}...`);
-		return { success: true, messageId: `console-${Date.now()}` };
-	}
+/** Test helper */
+export function __resetMailForTests(): void {
+	mailConfig = { provider: 'console', from: 'noreply@localhost' };
+	sentMessages.length = 0;
+	mailJob = null;
+}
 
-	// TODO: Implement actual providers (SMTP, Resend, SendGrid, etc.)
-	console.warn(`📧 [Mail] Provider '${mailConfig.provider}' not yet implemented. Email not sent.`);
+/** Test helper */
+export function getSentMessages(): readonly MailMessage[] {
+	return sentMessages;
+}
+
+export function defineMailable<TInput = void>(def: Mailable<TInput>): MailableBuilder<TInput> {
+	if (!def?.name) throw new Error('defineMailable: name is required');
+	if (typeof def.build !== 'function')
+		throw new Error(`defineMailable(${def.name}): build is required`);
+	const builder = ((input: TInput) => ({
+		__mailable: true as const,
+		name: def.name,
+		build: () => Promise.resolve(def.build(input))
+	})) as MailableBuilder<TInput>;
+	builder.def = def;
+	return builder;
+}
+
+function normalizeRecipients(value?: string | string[]): string[] {
+	if (!value) return [];
+	return Array.isArray(value) ? value : [value];
+}
+
+function applyDefaults(message: MailMessage): MailMessage {
 	return {
-		success: false,
-		error: `Provider '${mailConfig.provider}' not implemented`
+		...message,
+		from: message.from ?? mailConfig.from,
+		replyTo: message.replyTo ?? mailConfig.replyTo
 	};
 }
 
-// ─── Auth Email Helpers ──────────────────────────────────────────────────────
-// These are called by the auth generator's generated config code
+async function deliver(message: MailMessage): Promise<void> {
+	const msg = applyDefaults(message);
+	sentMessages.push(msg);
+	const provider = mailConfig.provider ?? 'console';
 
-/**
- * Send password reset email
- */
+	if (provider === 'console' || provider === 'log') {
+		const to = normalizeRecipients(msg.to).join(', ');
+		console.log(
+			`[omni:mail] to=${to} subject="${msg.subject}"${msg.text ? `\n${msg.text}` : ''}${msg.html ? `\n${msg.html}` : ''}`
+		);
+		return;
+	}
+
+	// Real providers are follow-up work; don't silently drop.
+	console.warn(
+		`[omni:mail] provider '${provider}' is not implemented yet. Message was captured in memory.`
+	);
+}
+
+let mailJob: ReturnType<typeof defineJob<{ message: MailMessage }, void>> | null = null;
+function getMailJob() {
+	if (!mailJob) {
+		mailJob = defineJob({
+			name: '__mail_send__',
+			async handle({ data }) {
+				await deliver((data as any).message as MailMessage);
+			}
+		});
+	}
+	return mailJob;
+}
+
+export async function send(message: MailMessage): Promise<void> {
+	await deliver(message);
+}
+
+export function mail() {
+	const msg: Partial<MailMessage> = {};
+	const api = {
+		to(value: string | string[]) {
+			msg.to = value;
+			return api;
+		},
+		cc(value: string | string[]) {
+			msg.cc = value;
+			return api;
+		},
+		bcc(value: string | string[]) {
+			msg.bcc = value;
+			return api;
+		},
+		from(value: string) {
+			msg.from = value;
+			return api;
+		},
+		replyTo(value: string) {
+			msg.replyTo = value;
+			return api;
+		},
+		subject(value: string) {
+			msg.subject = value;
+			return api;
+		},
+		html(value: string) {
+			msg.html = value;
+			return api;
+		},
+		text(value: string) {
+			msg.text = value;
+			return api;
+		},
+		async send(input: MailMessage | { __mailable: true; build: () => Promise<MailMessage> }) {
+			const built = '__mailable' in input ? await input.build() : input;
+			await deliver({
+				...built,
+				...(msg.from ? { from: msg.from } : {}),
+				...(msg.replyTo ? { replyTo: msg.replyTo } : {}),
+				...(msg.cc ? { cc: msg.cc } : {}),
+				...(msg.bcc ? { bcc: msg.bcc } : {}),
+				...(msg.html ? { html: msg.html } : {}),
+				...(msg.text ? { text: msg.text } : {}),
+				to: (msg.to ?? built.to) as any,
+				subject: (msg.subject ?? built.subject) as any
+			});
+		},
+		async later(
+			input: MailMessage | { __mailable: true; build: () => Promise<MailMessage> },
+			options?: { delay?: string | number; queue?: string }
+		) {
+			const built = '__mailable' in input ? await input.build() : input;
+			const finalMsg: MailMessage = {
+				...built,
+				...(msg.from ? { from: msg.from } : {}),
+				...(msg.replyTo ? { replyTo: msg.replyTo } : {}),
+				...(msg.cc ? { cc: msg.cc } : {}),
+				...(msg.bcc ? { bcc: msg.bcc } : {}),
+				...(msg.html ? { html: msg.html } : {}),
+				...(msg.text ? { text: msg.text } : {}),
+				to: (msg.to ?? built.to) as any,
+				subject: (msg.subject ?? built.subject) as any
+			};
+			await getMailJob().dispatch({ message: finalMsg } as any, {
+				delay: options?.delay,
+				queue: options?.queue
+			});
+		}
+	};
+	return api;
+}
+
+export async function sendTemplate(options: {
+	to: string | string[];
+	subject: string;
+	template: string;
+	data?: Record<string, any>;
+}): Promise<void> {
+	let html = options.template;
+	if (options.data) {
+		for (const [key, value] of Object.entries(options.data)) {
+			html = html.replace(new RegExp(`{{\s*${key}\s*}}`, 'g'), String(value ?? ''));
+		}
+	}
+	await send({ to: options.to, subject: options.subject, html });
+}
+
+// Auth email helpers (used by auth flows). Zero-config console provider makes these safe.
 export async function sendResetPasswordEmail(
-	user: { email: string; name?: string },
+	user: any,
 	url: string,
-	_request?: Request
+	_request?: any
 ): Promise<void> {
-	await sendMail({
+	await send({
 		to: user.email,
 		subject: 'Reset Your Password',
-		html: `
-      <h2>Password Reset</h2>
-      <p>Hi${user.name ? ` ${user.name}` : ''},</p>
-      <p>You requested a password reset. Click the link below to reset your password:</p>
-      <p><a href="${url}">Reset Password</a></p>
-      <p>If you didn't request this, you can safely ignore this email.</p>
-    `,
+		html: `<h1>Reset Your Password</h1><p>Click the link below to reset your password:</p><p><a href="${url}">${url}</a></p><p>If you didn't request this, you can safely ignore this email.</p>`,
 		text: `Reset your password: ${url}`
 	});
 }
 
-/**
- * Send email verification email
- */
-export async function sendVerificationEmail(
-	user: { email: string; name?: string },
-	url: string,
-	_request?: Request
-): Promise<void> {
-	await sendMail({
+export async function sendVerificationEmail(user: any, url: string, _request?: any): Promise<void> {
+	await send({
 		to: user.email,
 		subject: 'Verify Your Email',
-		html: `
-      <h2>Email Verification</h2>
-      <p>Hi${user.name ? ` ${user.name}` : ''},</p>
-      <p>Please verify your email address by clicking the link below:</p>
-      <p><a href="${url}">Verify Email</a></p>
-    `,
+		html: `<h1>Verify Your Email</h1><p>Click the link below to verify your email address:</p><p><a href="${url}">${url}</a></p>`,
 		text: `Verify your email: ${url}`
 	});
 }
 
-/**
- * Send magic link email
- */
 export async function sendMagicLink(
-	{ email, token, url }: { email: string; token: string; url: string },
-	_request?: Request
+	data: { email: string; token: string; url: string },
+	_request?: any
 ): Promise<void> {
-	await sendMail({
-		to: email,
-		subject: 'Your Login Link',
-		html: `
-      <h2>Magic Link Login</h2>
-      <p>Click the link below to log in:</p>
-      <p><a href="${url}">Log In</a></p>
-      <p>This link will expire shortly. If you didn't request this, you can safely ignore this email.</p>
-    `,
-		text: `Log in with this link: ${url}`
+	await send({
+		to: data.email,
+		subject: 'Your Magic Link',
+		html: `<h1>Sign In</h1><p>Click the link below to sign in:</p><p><a href="${data.url}">${data.url}</a></p>`,
+		text: `Sign in: ${data.url}`
 	});
 }
 
-/**
- * Send OTP verification email
- */
 export async function sendVerificationOTP(
-	{ email, otp, type }: { email: string; otp: string; type: string },
-	_request?: Request
+	data: { email: string; otp: string; type: string },
+	_request?: any
 ): Promise<void> {
-	await sendMail({
-		to: email,
-		subject: `Your Verification Code: ${otp}`,
-		html: `
-      <h2>Verification Code</h2>
-      <p>Your ${type} verification code is:</p>
-      <p style="font-size: 32px; font-weight: bold; letter-spacing: 4px;">${otp}</p>
-      <p>This code will expire shortly.</p>
-    `,
-		text: `Your ${type} verification code is: ${otp}`
+	await send({
+		to: data.email,
+		subject: 'Your Verification Code',
+		html: `<h1>Verification Code</h1><p>Your code is: <strong>${data.otp}</strong></p><p>This code expires in 5 minutes.</p>`,
+		text: `Your verification code: ${data.otp}`
 	});
 }

@@ -1,35 +1,43 @@
 ---
-title: Email
-description: The email feature is planned for a future OmniSvelte release.
-section: Planned Features
+title: Mail
+description: Send emails with a zero-config console driver and a functional mailable API.
+section: Email
 order: 1
-label: soon
 ---
 
-# Email _(Planned)_
+# Mail
 
-This feature is on the OmniSvelte roadmap and is not yet implemented.
+OmniSvelte mail provides a simple sending API that works with zero config.
 
-See the [public roadmap](/docs/roadmap) for the target release and design notes.
+- **Zero config** — console provider by default (safe in dev/tests).
+- **Functional** — define mailables as plain builders, no classes.
+- **Queue-ready** — `later()` sends through the queue.
 
-## What's planned
+## Quick start
 
-- Template-based email via Resend and Nodemailer
-- `omni generate email <name>` scaffolding
-- OmniPlugin registration API for email templates
-- Welcome, password reset, magic link, notification templates built-in
+```ts
+import { send } from 'omni-svelte/mail';
 
-## Proposed API
-
-```js
-// vite.config.ts (proposed)
-omni: {
-	email: {
-		enabled: true;
-	}
-}
+await send({
+  to: 'user@example.com',
+  subject: 'Welcome',
+  html: '<h1>Hello</h1>'
+});
 ```
 
-## Want to help build this?
+## Builder API
 
-Open a [GitHub Discussion](https://github.com/mudiageo/omni-svelte/discussions) to share ideas or contribute to the design.
+```ts
+import { mail } from 'omni-svelte/mail';
+
+await mail()
+  .to('user@example.com')
+  .subject('Hello')
+  .text('Hi there')
+  .send({ to: 'user@example.com', subject: 'Hello', text: 'Hi there' });
+```
+
+## Next
+
+- [Mailables](./mailables)
+- [Configuration & drivers](./configuration)
