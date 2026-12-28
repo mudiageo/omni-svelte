@@ -1,5 +1,17 @@
 # omni-svelte
 
+## 0.4.0-next.12
+
+### Minor Changes
+
+- feat: add read replica and connection pool config for database runtime ([#168](https://github.com/mudiageo/omni-svelte/pull/168))
+
+### Patch Changes
+
+- fix: isolate generated auth config tests from shared filesystem writes ([#166](https://github.com/mudiageo/omni-svelte/pull/166))
+
+- fix: pass DATABASE_AUTH_TOKEN through drizzle config and db switch for remote Turso/libsql ([#167](https://github.com/mudiageo/omni-svelte/pull/167))
+
 ## 0.4.0-next.11
 
 ### Minor Changes
