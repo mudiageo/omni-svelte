@@ -1,11 +1,10 @@
+import { defineJob, type JobHandle } from '../queue/index.js';
+
 /**
- * Omni Events - Event system
- *
- * Provides a type-safe event bus for decoupled communication
- * between application components
+ * Omni Events - typed event bus with optional queued listeners.
+ * Zero-config: in-memory sync listeners by default.
  */
 
-// Types
 export type EventHandler<T = any> = (payload: T) => void | Promise<void>;
 
 export interface EventSubscription {
@@ -15,101 +14,178 @@ export interface EventSubscription {
 	unsubscribe: () => void;
 }
 
-// Event registry
-const listeners = new Map<string, Set<{ handler: EventHandler; once: boolean }>>();
+export interface EventDef<TPayload = any> {
+	name: string;
+	/** @internal type carrier */
+	readonly __payload?: TPayload;
+}
 
-/**
- * Register an event listener
- */
-export function on<T = any>(event: string, handler: EventHandler<T>): EventSubscription {
-	if (!listeners.has(event)) {
-		listeners.set(event, new Set());
+export interface ListenerContext<TPayload = any> {
+	data: TPayload;
+	event: string;
+}
+
+export interface ListenerDef<TPayload = any> {
+	name: string;
+	event: EventDef<TPayload> | string;
+	queue?: string;
+	delay?: string | number;
+	attempts?: number;
+	backoff?: number | { type?: 'fixed' | 'exponential'; delay: string | number };
+	timeout?: string | number;
+	handle: (ctx: ListenerContext<TPayload>) => void | Promise<void>;
+}
+
+type ListenerEntry = { handler: EventHandler; once: boolean };
+
+const listeners = new Map<string, Set<ListenerEntry>>();
+const listenerJobs = new Map<string, JobHandle<any, unknown>>();
+
+function eventName(event: EventDef<any> | string): string {
+	return typeof event === 'string' ? event : event.name;
+}
+
+export function defineEvent<TPayload = void>(name: string): EventDef<TPayload> {
+	if (!name) throw new Error('defineEvent: name is required');
+	return { name } as EventDef<TPayload>;
+}
+
+export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): ListenerDef<TPayload> {
+	if (!def?.name) throw new Error('defineListener: name is required');
+	if (!def?.event) throw new Error(`defineListener(${def.name}): event is required`);
+	if (typeof def.handle !== 'function')
+		throw new Error(`defineListener(${def.name}): handle is required`);
+
+	// If queued, register an internal job so dispatch goes through the queue system.
+	if (def.queue !== undefined || def.delay !== undefined) {
+		const jobName = `__event_listener__:${def.name}`;
+		if (!listenerJobs.has(jobName)) {
+			const job = defineJob({
+				name: jobName,
+				queue: def.queue,
+				attempts: def.attempts,
+				backoff: def.backoff,
+				timeout: def.timeout,
+				handle: async ({ data }) => {
+					await def.handle({ data: data.payload, event: data.event });
+				}
+			});
+			listenerJobs.set(jobName, job);
+		}
 	}
+	return def;
+}
 
-	const entry = { handler: handler as EventHandler, once: false };
-	listeners.get(event)!.add(entry);
+export function registerListeners(defs: Array<ListenerDef<any>>): () => void {
+	const unsubs = defs.map((def) => {
+		const name = eventName(def.event);
+		const isQueued =
+			def.queue !== undefined ||
+			def.delay !== undefined ||
+			listenerJobs.has(`__event_listener__:${def.name}`);
+		if (isQueued) {
+			// ensure job exists (defineListener may not have been called in queued mode by user)
+			if (!listenerJobs.has(`__event_listener__:${def.name}`)) {
+				defineListener(def);
+			}
+			const job = listenerJobs.get(`__event_listener__:${def.name}`)!;
+			return on(name, async (payload) => {
+				await job.dispatch(
+					{ event: name, payload },
+					{
+						delay: def.delay,
+						queue: def.queue,
+						attempts: def.attempts,
+						backoff: def.backoff,
+						timeout: def.timeout
+					}
+				);
+			});
+		}
+		return on(name, async (payload) => {
+			await def.handle({ data: payload, event: name });
+		});
+	});
+	return () => unsubs.forEach((s) => s.unsubscribe());
+}
 
-	const subscription: EventSubscription = {
-		event,
+/** Register an event listener */
+export function on<T = any>(
+	event: EventDef<T> | string,
+	handler: EventHandler<T>
+): EventSubscription {
+	const name = eventName(event);
+	if (!listeners.has(name)) listeners.set(name, new Set());
+	const entry: ListenerEntry = { handler: handler as EventHandler, once: false };
+	listeners.get(name)!.add(entry);
+	return {
+		event: name,
 		handler: handler as EventHandler,
 		once: false,
 		unsubscribe: () => {
-			listeners.get(event)?.delete(entry);
+			listeners.get(name)?.delete(entry);
 		}
 	};
-
-	return subscription;
 }
 
-/**
- * Register a one-time event listener
- */
-export function once<T = any>(event: string, handler: EventHandler<T>): EventSubscription {
-	if (!listeners.has(event)) {
-		listeners.set(event, new Set());
-	}
-
-	const entry = { handler: handler as EventHandler, once: true };
-	listeners.get(event)!.add(entry);
-
+/** Register a one-time event listener */
+export function once<T = any>(
+	event: EventDef<T> | string,
+	handler: EventHandler<T>
+): EventSubscription {
+	const name = eventName(event);
+	if (!listeners.has(name)) listeners.set(name, new Set());
+	const entry: ListenerEntry = { handler: handler as EventHandler, once: true };
+	listeners.get(name)!.add(entry);
 	return {
-		event,
+		event: name,
 		handler: handler as EventHandler,
 		once: true,
 		unsubscribe: () => {
-			listeners.get(event)?.delete(entry);
+			listeners.get(name)?.delete(entry);
 		}
 	};
 }
 
-/**
- * Emit an event
- */
-export async function emit<T = any>(event: string, payload?: T): Promise<void> {
-	const eventListeners = listeners.get(event);
+/** Emit an event. Supports typed event defs and string names. */
+export async function emit<T = any>(event: EventDef<T> | string, payload?: T): Promise<void> {
+	const name = eventName(event);
+	const eventListeners = listeners.get(name);
 	if (!eventListeners || eventListeners.size === 0) return;
 
-	const toRemove: typeof eventListeners extends Set<infer U> ? U[] : never[] = [];
-
+	const toRemove: ListenerEntry[] = [];
 	for (const entry of eventListeners) {
 		try {
 			await entry.handler(payload);
 		} catch (error) {
-			console.error(`⚡ [Events] Error in handler for '${event}':`, error);
+			console.error(`[omni] event handler error for '${name}':`, error);
 		}
-
-		if (entry.once) {
-			toRemove.push(entry);
-		}
+		if (entry.once) toRemove.push(entry);
 	}
-
-	// Clean up one-time listeners
-	for (const entry of toRemove) {
-		eventListeners.delete(entry);
-	}
+	for (const entry of toRemove) eventListeners.delete(entry);
 }
 
-/**
- * Remove all listeners for an event (or all events)
- */
-export function off(event?: string): void {
-	if (event) {
-		listeners.delete(event);
-	} else {
-		listeners.clear();
-	}
+/** Remove all listeners for an event (or all events) */
+export function off(event?: EventDef<any> | string): void {
+	if (event) listeners.delete(eventName(event));
+	else listeners.clear();
 }
 
-/**
- * Get the number of listeners for an event
- */
-export function listenerCount(event: string): number {
-	return listeners.get(event)?.size || 0;
+/** Get the number of listeners for an event */
+export function listenerCount(event: EventDef<any> | string): number {
+	return listeners.get(eventName(event))?.size || 0;
 }
 
-/**
- * Get all registered event names
- */
+/** Get all registered event names */
 export function eventNames(): string[] {
 	return Array.from(listeners.keys());
+}
+
+/** Alias */
+export const registerEvents = registerListeners;
+
+/** Test helper */
+export function __resetEventsForTests(): void {
+	listeners.clear();
+	listenerJobs.clear();
 }
