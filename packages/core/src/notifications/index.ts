@@ -39,6 +39,16 @@ export interface NotificationDef<TInput = void, TUser = any> {
 	mail?: (
 		ctx: NotificationContext<TInput, TUser>
 	) => { to?: string; subject: string; html?: string; text?: string } | Promise<any>;
+	sms?: (ctx: NotificationContext<TInput, TUser>) => { to?: string; text: string } | Promise<any>;
+	push?: (
+		ctx: NotificationContext<TInput, TUser>
+	) => { token?: string; title: string; body?: string; data?: Record<string, any> } | Promise<any>;
+	slack?: (
+		ctx: NotificationContext<TInput, TUser>
+	) => { webhookUrl?: string; text: string } | Promise<any>;
+	webhook?: (
+		ctx: NotificationContext<TInput, TUser>
+	) => { url: string; payload?: any; headers?: Record<string, string> } | Promise<any>;
 }
 
 export interface BuiltNotification<TUser = any> {
@@ -52,7 +62,18 @@ export interface NotificationBuilder<TInput = void, TUser = any> {
 	def: NotificationDef<TInput, TUser>;
 }
 
+type NotificationStorage = 'memory' | 'database';
+let notificationConfig: { storage: NotificationStorage; database?: any } = { storage: 'memory' };
+type NotificationStorage = 'memory' | 'database';
+let notificationConfig: { storage: NotificationStorage; database?: any } = { storage: 'memory' };
 const store: NotificationRecord[] = [];
+export function configureNotifications(next: { storage?: NotificationStorage; database?: any }) {
+	notificationConfig = { ...notificationConfig, ...next };
+}
+
+export function configureNotifications(next: { storage?: NotificationStorage; database?: any }) {
+	notificationConfig = { ...notificationConfig, ...next };
+}
 
 function makeId() {
 	return crypto.randomUUID();
@@ -107,6 +128,34 @@ async function deliverNotification<TInput, TUser>(
 		const msg = await def.mail({ data: input, user });
 		const to = msg.to ?? (user as any)?.email;
 		if (to) await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
+	}
+	if (via.includes('sms') && def.sms) {
+		const msg = await def.sms({ data: input, user });
+		console.log(`[omni:sms] to=${msg.to ?? (user as any)?.phone ?? 'unknown'} ${msg.text}`);
+	}
+	if (via.includes('push') && def.push) {
+		const msg = await def.push({ data: input, user });
+		console.log(`[omni:push] ${msg.title}${msg.body ? ` - ${msg.body}` : ''}`);
+	}
+	if (via.includes('slack') && def.slack) {
+		const msg = await def.slack({ data: input, user });
+		if (msg.webhookUrl) {
+			await fetch(msg.webhookUrl, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ text: msg.text })
+			}).catch((e) => console.warn('[omni:slack] failed', e));
+		} else {
+			console.log(`[omni:slack] ${msg.text}`);
+		}
+	}
+	if (via.includes('webhook') && def.webhook) {
+		const msg = await def.webhook({ data: input, user });
+		await fetch(msg.url, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', ...(msg.headers ?? {}) },
+			body: JSON.stringify(msg.payload ?? {})
+		}).catch((e) => console.warn('[omni:webhook] failed', e));
 	}
 
 	return record;
