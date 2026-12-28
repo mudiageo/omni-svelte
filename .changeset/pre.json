@@ -23,6 +23,7 @@
 		"fix-await-db-init",
 		"fix-cli-esbuild-allow-builds",
 		"fix-cli-init-preserve-scaffold",
+		"fix-db-driver-resolution",
 		"fix-db-env-and-output",
 		"fix-drizzle-kit-error-output",
 		"fix-drizzle-kit-hint-details",

@@ -1,5 +1,11 @@
 # omni-svelte
 
+## 0.4.0-next.13
+
+### Patch Changes
+
+- fix: resolve database drivers from installed omni-svelte package for pnpm-strict SSR builds ([#171](https://github.com/mudiageo/omni-svelte/pull/171))
+
 ## 0.4.0-next.12
 
 ### Minor Changes
