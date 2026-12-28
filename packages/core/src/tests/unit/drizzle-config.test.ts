@@ -288,3 +288,16 @@ describe('generateDrizzleConfig', () => {
 		expect(content).not.toContain('./.omni/auth-schema.ts');
 	});
 });
+
+describe('buildDrizzleConfigContent sqlite auth token', () => {
+	it('includes DATABASE_AUTH_TOKEN for sqlite dialect', () => {
+		const content = buildDrizzleConfigContent('./schema.ts', './drizzle', 'sqlite');
+		expect(content).toContain('process.env.DATABASE_AUTH_TOKEN');
+		expect(content).toContain('authToken: process.env.DATABASE_AUTH_TOKEN');
+	});
+
+	it('does not add auth token for postgres dialect', () => {
+		const content = buildDrizzleConfigContent('./schema.ts', './drizzle', 'postgresql');
+		expect(content).not.toContain('DATABASE_AUTH_TOKEN');
+	});
+});
