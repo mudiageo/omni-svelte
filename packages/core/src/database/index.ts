@@ -2,7 +2,16 @@ export { Model, ReadonlyModel, RegisterModel, createModel, type ModelConfig } fr
 export { QueryBuilder } from './query-builder.js';
 export { RelationshipLoader } from './relationships.js';
 export { Migration, MigrationRunner } from './migrations.js';
-export { configureDatabase, getDatabase, setDatabase, type DatabaseConfig } from './database.js';
+export {
+	configureDatabase,
+	getDatabase,
+	setDatabase,
+	normalizeReplicaConfig,
+	type DatabaseConfig,
+	type DatabaseConnectionConfig,
+	type DatabaseReplicaConfig,
+	type DatabasePoolConfig
+} from './database.js';
 export {
 	createDatabaseHandle,
 	createDatabaseHandle as databaseHook,

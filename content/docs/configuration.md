@@ -38,11 +38,15 @@ Omni-svelte options (`database`, `schema`, `auth`, etc.) are defined at the top 
 
 ## `database`
 
-| Option           | Type             | Default                 | Description                                                                     |
-| ---------------- | ---------------- | ----------------------- | ------------------------------------------------------------------------------- |
-| `enabled`        | `boolean`        | `false`                 | Enable the database integration                                                 |
-| `connection.url` | `string`         | `file:./.omni/local.db` | Database connection string (`postgres://`, `mysql://`, `file:`, or `libsql://`) |
-| `schema`         | `string \| null` | `null`                  | Path to a custom Drizzle schema file                                            |
+| Option                 | Type                                   | Default                 | Description                                                                                          |
+| ---------------------- | -------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------- |
+| `enabled`              | `boolean`                              | `false`                 | Enable the database integration                                                                      |
+| `dialect`              | `'pg' \| 'mysql' \| 'sqlite'`          | inferred                | Optional dialect override (also inferred from `DATABASE_URL`, falls back to SQLite)                  |
+| `connection.url`       | `string`                               | `file:./.omni/local.db` | Database connection string (`postgres://`, `mysql://`, `file:`, or `libsql://`)                      |
+| `connection.authToken` | `string`                               | —                       | Auth token for remote libsql/Turso (`DATABASE_AUTH_TOKEN` env also supported)                        |
+| `connection.pool`      | `object`                               | —                       | Driver pool options (e.g. `max`, `idle_timeout`, `connect_timeout`) passed to Postgres/MySQL drivers |
+| `replicas`             | `Array<string \| { url, authToken? }>` | —                       | Read replicas; uses Drizzle `withReplicas(primary, replicas)`                                        |
+| `schema`               | `string \| null`                       | `null`                  | Path to a custom Drizzle schema file                                                                 |
 
 ---
 

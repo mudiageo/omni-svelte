@@ -33,6 +33,26 @@ omni: {
 }
 ```
 
+### Read replicas and connection pooling
+
+Configure read replicas and pool options in `vite.config.ts`:
+
+```ts
+omniSvelte({
+	database: {
+		enabled: true,
+		connection: {
+			url: process.env.DATABASE_URL,
+			pool: { max: 10 } // passed to the driver (postgres/mysql)
+		},
+		replicas: [process.env.DATABASE_REPLICA_URL!]
+		// or: replicas: [{ url: process.env.DATABASE_REPLICA_URL!, authToken: process.env.DATABASE_REPLICA_TOKEN }]
+	}
+});
+```
+
+When replicas are configured, omni-svelte creates a Drizzle `withReplicas(primary, replicas)` instance. Use `db.$primary` for writes (default) and `db.$replicas`/read routing as provided by Drizzle. Replicas use the same resolved dialect as the primary; for remote libsql/Turso replicas you can pass `authToken` per replica. This requires a `drizzle-orm` version that exports `withReplicas()`.
+
 ### Dialect mismatch guard
 
 If the resolved dialect disagrees with your `DATABASE_URL`, existing generated schema files, or `.omni/auth-schema.ts`, omni-svelte logs a clear warning and **pauses auto-migrations** so it never silently pushes the wrong dialect's DDL. Run `omni doctor` to inspect the resolved dialect, source (`config` / `env` / `fallback`), masked URL, driver package, and any detected mismatches (note: `omni doctor` reads `process.env.DATABASE_URL` directly without loading Vite config).
