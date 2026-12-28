@@ -52,7 +52,7 @@ export class PathResolver {
 	}
 
 	/**
-	 * Get the import path for Zod validation from model location
+	 * Get the import path for generated validation schemas from model location
 	 */
 	getZodImportPath(modelPath: string, schemaName: string): string {
 		const zodConfig = this.config.zod || {

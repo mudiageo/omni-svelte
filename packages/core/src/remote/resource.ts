@@ -1,6 +1,10 @@
 import { query, form, command, getRequestEvent } from '$app/server';
 import { error } from '@sveltejs/kit';
-import { z } from 'zod';
+import {
+	createResourceInputSchemas,
+	detectValidationLibrary,
+	extendObjectSchema
+} from '../validation/index.js';
 import { formSchema } from './form-schema.js';
 import { ForbiddenError } from '../errors.js';
 import { AuthDiagnostic } from '../runtime/auth/diagnostics.js';
@@ -98,6 +102,8 @@ export function resource<M extends any, const O extends ResourceOptions<M> = Res
 	const isReadonly = Boolean((model as any)?.readonly);
 	const key =
 		(model as any)?.tableName || (model as any)?.table?.name || (model as any)?.name || 'auth';
+	const validationLibrary = detectValidationLibrary((model as any)?.validation?.create);
+	const { listInput, id: idSchema } = createResourceInputSchemas(validationLibrary);
 
 	if (isReadonly && options?.only) {
 		const writeOps: OperationName[] = ['create', 'update', 'remove'];
@@ -145,14 +151,7 @@ export function resource<M extends any, const O extends ResourceOptions<M> = Res
 				const isLive = options?.live?.includes('list');
 				const fn = isLive ? (query as any).live : query;
 
-				const listInputSchema = z.object({
-					page: z.number().int().positive().optional(),
-					perPage: z.number().int().positive().optional(),
-					search: z.string().optional(),
-					filters: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional()
-				});
-
-				return fn(listInputSchema, async (input: ListInput) => {
+				return fn(listInput, async (input: ListInput) => {
 					await checkAuth('list', input);
 					let q = model.query();
 					if (options?.with) {
@@ -189,7 +188,7 @@ export function resource<M extends any, const O extends ResourceOptions<M> = Res
 				const isLive = options?.live?.includes('get');
 				const fn = isLive ? (query as any).live : query;
 
-				return fn(z.union([z.string(), z.number()]), async (id: string | number) => {
+				return fn(idSchema, async (id: string | number) => {
 					let q = model.query().where('id', id);
 					if (options?.with) {
 						for (const relation of options.with) {
@@ -238,10 +237,7 @@ export function resource<M extends any, const O extends ResourceOptions<M> = Res
 						fillable === 'auto' ? { partial: true } : { pick: fillable, partial: true }
 					);
 
-					const updateSchema = z.object({
-						...baseFSchema.shape,
-						id: z.union([z.string(), z.number()])
-					});
+					const updateSchema = extendObjectSchema(baseFSchema, { id: idSchema });
 					const updateHandler = async (data: any) => {
 						const { id, ...updateData } = data;
 						const record = await model.find(id);
@@ -268,7 +264,7 @@ export function resource<M extends any, const O extends ResourceOptions<M> = Res
 	const removeFn =
 		!isReadonly && shouldInclude('remove', options)
 			? (() => {
-					return command(z.union([z.string(), z.number()]), async (id: string | number) => {
+					return command(idSchema, async (id: string | number) => {
 						const record = await model.find(id);
 						if (!record) error(404, 'Not found');
 						await checkAuth('remove', id, record);

@@ -7,7 +7,7 @@ import type { ImportGlobOptions, ViteDevServer } from 'vite';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { glob } from 'glob';
 import { DrizzleGenerator } from '../schema/generators/drizzle.js';
-import { ZodGenerator } from '../schema/generators/zod.js';
+import { ValidationGenerator } from '../schema/generators/zod.js';
 import { ModelGenerator } from '../schema/generators/model.js';
 import { ParserFactory } from '../schema/parser.js';
 import { writeFile, mkdir } from 'fs/promises';
@@ -192,6 +192,10 @@ function mergeWithDefaults(userConfig: UserSchemaConfig): SchemaConfig {
 			patterns: ['src/**/*.schema.ts'],
 			exclude: ['**/node_modules/**', '**/*.test.ts'],
 			...userConfig.input
+		},
+		validation: {
+			library: 'zod',
+			...userConfig.validation
 		},
 		parsing: {
 			strategy: 'regex', // Default to regex for stability
@@ -412,16 +416,21 @@ export async function generateAllSchemas(
 		outputs.push(...drizzleOutputs);
 	}
 
-	// Generate Zod schemas
+	// Generate validation schemas (Zod or Valibot)
 	if (config.output?.zod && schemasToProcess.length > 0) {
-		const zodGenerator = new ZodGenerator(schemasToProcess[0]); // Initialize with first schema
-		const zodOutputs = await zodGenerator.generateFiles(schemasToProcess, {
+		const validationGenerator = new ValidationGenerator(
+			schemasToProcess[0],
+			new Map(),
+			config.validation?.library ?? 'zod'
+		);
+		const validationOutputs = await validationGenerator.generateFiles(schemasToProcess, {
 			...config.output.zod,
+			validation: config.validation,
 			drizzle: config.output.drizzle,
 			zod: config.output.zod,
 			model: config.output.model
 		});
-		outputs.push(...zodOutputs);
+		outputs.push(...validationOutputs);
 	}
 
 	// Generate model types

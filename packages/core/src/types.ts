@@ -17,7 +17,7 @@ export interface OmniConfig {
 	 */
 	database?: DatabaseConfig;
 	/**
-	 * Schema generation configuration for Drizzle and Zod.
+	 * Schema generation configuration for Drizzle and validation (Zod or Valibot).
 	 */
 	schema?: SchemaConfig;
 	/**

@@ -50,21 +50,23 @@ omniSvelte({
 
 Controls how OmniSvelte discovers and generates code from your `.schema.ts` files.
 
-| Option                | Type       | Default                         | Description                              |
-| --------------------- | ---------- | ------------------------------- | ---------------------------------------- |
-| `mode`                | `'files'`  | `'files'`                       | Currently only `files` mode is supported |
-| `input.patterns`      | `string[]` | `['src/**/*.schema.ts']`        | Glob patterns to discover schema files   |
-| `input.exclude`       | `string[]` | `[]`                            | Glob patterns to exclude                 |
-| `output.drizzle.path` | `string`   | `'src/lib/db/server/schema.ts'` | Output path for the Drizzle schema       |
-| `output.zod.path`     | `string`   | `'src/lib/db/validation'`       | Output path for Zod validators           |
-| `output.model.path`   | `string`   | `'src/lib/db/models'`           | Output path for typed model classes      |
-| `dev.watch`           | `boolean`  | `true`                          | Watch schema files for changes           |
-| `dev.generateOnStart` | `boolean`  | `true`                          | Generate on dev server start             |
+| Option                | Type                 | Default                         | Description                              |
+| --------------------- | -------------------- | ------------------------------- | ---------------------------------------- |
+| `mode`                | `'files'`            | `'files'`                       | Currently only `files` mode is supported |
+| `input.patterns`      | `string[]`           | `['src/**/*.schema.ts']`        | Glob patterns to discover schema files   |
+| `input.exclude`       | `string[]`           | `[]`                            | Glob patterns to exclude                 |
+| `output.drizzle.path` | `string`             | `'src/lib/db/server/schema.ts'` | Output path for the Drizzle schema       |
+| `validation.library`  | `'zod' \| 'valibot'` | `'zod'`                         | Validation library for generated schemas |
+| `output.zod.path`     | `string`             | `'src/lib/db/validation'`       | Output path for validation schemas       |
+| `output.model.path`   | `string`             | `'src/lib/db/models'`           | Output path for typed model classes      |
+| `dev.watch`           | `boolean`            | `true`                          | Watch schema files for changes           |
+| `dev.generateOnStart` | `boolean`            | `true`                          | Generate on dev server start             |
 
 ```js
 omniSvelte({
 	schema: {
 		input: { patterns: ['src/**/*.schema.ts'] },
+		validation: { library: 'zod' },
 		output: {
 			drizzle: { path: 'src/lib/db/server/schema.ts', format: 'single-file' },
 			zod: { path: 'src/lib/db/validation', format: 'per-schema' },

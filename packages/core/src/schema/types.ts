@@ -1,5 +1,6 @@
 import type { generateDrizzleSchema } from './generators/drizzle.js';
-import type { generateZodSchemas } from './generators/zod.js';
+import type { generateValidationSchemas } from './generators/zod.js';
+import type { ValidationLibrary } from '../validation/index.js';
 import type { generateModel } from './generators/model.js';
 import type { Relationship } from '../database/relationships.js';
 import type { RelationDefinition } from './relation.js';
@@ -133,7 +134,7 @@ export interface GeneratedSchema {
 	relations?: Record<string, RelationDefinition>;
 	config: SchemaDefinitionConfig;
 	drizzle: ReturnType<typeof generateDrizzleSchema>;
-	zod: ReturnType<typeof generateZodSchemas>;
+	zod: ReturnType<typeof generateValidationSchemas>;
 	model: ReturnType<typeof generateModel>;
 }
 
@@ -181,6 +182,14 @@ interface SchemaConfig {
 
 		/** TypeScript type definitions output */
 		types?: OutputTarget;
+	};
+
+	/**
+	 * Validation library configuration
+	 */
+	validation?: {
+		/** Validation library used for generated schemas and model validation. Defaults to 'zod'. */
+		library?: ValidationLibrary;
 	};
 
 	/**

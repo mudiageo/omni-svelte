@@ -1,11 +1,17 @@
 import { generateDrizzleSchema } from './generators/drizzle.js';
-import { generateZodSchemas } from './generators/zod.js';
+import { generateValidationSchemas } from './generators/zod.js';
 import { generateModel } from './generators/model.js';
 import type { Schema, FieldDefinition, SchemaDefinitionConfig, GeneratedSchema } from './types.js';
+import type { ValidationLibrary } from '../validation/index.js';
 
 export { SchemaParser } from './parser.js';
 export { DrizzleGenerator } from './generators/drizzle.js';
-export { ZodGenerator } from './generators/zod.js';
+export { ValidationGenerator, ZodGenerator } from './generators/zod.js';
+export {
+	generateZodSchemas,
+	generateValibotSchemas,
+	generateValidationSchemas
+} from './generators/zod.js';
 export { ModelGenerator } from './generators/model.js';
 export { field, FieldBuilder } from './field.js';
 export { relation } from './relation.js';
@@ -33,7 +39,8 @@ export type { IndexWhere, IndexWhereExpr, IndexWhereShorthand } from './where.js
 export function defineSchema(
 	name: string,
 	definitions: Record<string, any>,
-	config: SchemaDefinitionConfig = {}
+	config: SchemaDefinitionConfig = {},
+	options: { validation?: { library?: ValidationLibrary } } = {}
 ): GeneratedSchema {
 	const rawFields: Record<string, FieldDefinition> = {};
 	const relations: Record<string, any> = {};
@@ -56,7 +63,7 @@ export function defineSchema(
 
 	// Auto-generate components
 	const drizzleSchema = generateDrizzleSchema(schema);
-	const zodSchemas = generateZodSchemas(schema);
+	const zodSchemas = generateValidationSchemas(schema, options.validation?.library ?? 'zod');
 	const model = generateModel(schema, drizzleSchema, zodSchemas);
 
 	return {

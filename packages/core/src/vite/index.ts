@@ -323,7 +323,7 @@ const plugin_auth_resolver = (omniConfig: OmniConfig): Plugin => ({
  * - $schema  → server-only (Drizzle table definitions)
  * - $db      → server-only (raw database connection)
  * - $omni/cache → server-only (configured cache manager)
- * - $validation → universal (pure Zod schemas, safe for client/server)
+ * - $validation → universal (pure Zod or Valibot schemas, safe for client/server)
  */
 const SERVER_ONLY_MODULES = ['$db', '$schema', '$models', '$omni/cache'];
 
@@ -433,7 +433,7 @@ const plugin_omni_virtual_aliases = (omniConfig: OmniConfig): Plugin => ({
 			`  export { cache };`,
 			`}`,
 			``,
-			`// UNIVERSAL: Zod validation schemas (safe for client and server)`,
+			`// UNIVERSAL: Validation schemas (safe for client and server)`,
 			`declare module '$validation' { export * from '${zodIndex}'; }`,
 			`declare module '$validation/*' { export * from '${zodIndex}'; }`,
 			``,

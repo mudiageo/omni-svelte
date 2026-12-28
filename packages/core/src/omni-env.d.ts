@@ -22,7 +22,7 @@ declare module '$omni/cache' {
   export { cache };
 }
 
-// UNIVERSAL: Zod validation schemas (safe for client and server)
+// UNIVERSAL: Validation schemas (safe for client and server)
 declare module '$validation' { export * from '#lib/db/validation/index'; }
 declare module '$validation/*' { export * from '#lib/db/validation/index'; }
 
