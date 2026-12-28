@@ -1,4 +1,4 @@
-import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vite-plus/test';
@@ -6,8 +6,7 @@ import { field } from '../../../schema/field.js';
 import { toBetterAuthField, mapAdditionalFields } from '../../../runtime/auth/additional-fields.js';
 import { AuthDiagnostic } from '../../../runtime/auth/diagnostics.js';
 import { hashAuthConfig } from '../../../runtime/auth/schema-generator.js';
-import { generateAuthConfig } from '../../../runtime/auth/generator.js';
-import { runtime_directory } from '../../../utils/index.js';
+import { buildAuthConfigCode } from '../../../runtime/auth/generator.js';
 import { atomic_write, write_if_changed_atomic } from '../../../utils/filesystem.js';
 import { buildAuthRegistry, resetAuthRegistryCache } from '../../../runtime/auth/registry.js';
 import * as pgFixture from '../../fixtures/auth/auth-schema.pg.js';
@@ -193,43 +192,24 @@ describe('Config generation and hash detection', () => {
 		expect(hashA).not.toBe(hashB);
 	});
 
-	it('generateAuthConfig maps additionalFields into generated config', async () => {
-		const configFile = join(runtime_directory, 'auth/__generated__/config.js');
-		const clientConfigFile = join(runtime_directory, 'auth/__generated__/client-config.js');
-		const prevConfig = await readFile(configFile, 'utf-8').catch(() => null);
-		const prevClientConfig = await readFile(clientConfigFile, 'utf-8').catch(() => null);
-
-		try {
-			await generateAuthConfig({
-				user: {
-					additionalFields: {
-						role: field.string().default('user'),
-						age: field.integer().required()
-					}
+	it('buildAuthConfigCode maps additionalFields into generated config', () => {
+		const content = buildAuthConfigCode({
+			user: {
+				additionalFields: {
+					role: field.string().default('user'),
+					age: field.integer().required()
 				}
-			});
+			}
+		});
 
-			const content = await readFile(configFile, 'utf-8');
-			expect(content).toContain('additionalFields:');
-			expect(content).toContain('"type": "string"');
-			expect(content).toContain('"type": "number"');
-		} finally {
-			if (prevConfig !== null) {
-				await writeFile(configFile, prevConfig, 'utf-8');
-			} else {
-				await rm(configFile, { force: true });
-			}
-			if (prevClientConfig !== null) {
-				await writeFile(clientConfigFile, prevClientConfig, 'utf-8');
-			} else {
-				await rm(clientConfigFile, { force: true });
-			}
-		}
+		expect(content).toContain('additionalFields:');
+		expect(content).toContain('"type": "string"');
+		expect(content).toContain('"type": "number"');
 	});
 
-	it('generateAuthConfig throws AUTH008 when additionalFields contains function default', async () => {
-		await expect(
-			generateAuthConfig({
+	it('buildAuthConfigCode throws AUTH008 when additionalFields contains function default', () => {
+		expect(() =>
+			buildAuthConfigCode({
 				user: {
 					additionalFields: {
 						createdAt: {
@@ -239,7 +219,7 @@ describe('Config generation and hash detection', () => {
 					}
 				}
 			})
-		).rejects.toThrow(AuthDiagnostic);
+		).toThrow(AuthDiagnostic);
 	});
 });
 

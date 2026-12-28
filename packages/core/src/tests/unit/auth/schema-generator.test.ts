@@ -12,8 +12,7 @@ import {
 	shouldRegenerateSchema
 } from '../../../runtime/auth/schema-generator.js';
 import { is, Table } from 'drizzle-orm';
-import { generateAuthConfig } from '../../../runtime/auth/generator.js';
-import { runtime_directory } from '../../../utils/index.js';
+import { buildAuthConfigCode } from '../../../runtime/auth/generator.js';
 
 describe('relations-v2 auth schema generation', () => {
 	it.each(['pg', 'mysql', 'sqlite'] as const)(
@@ -170,36 +169,23 @@ describe('auth schema cache invalidation', () => {
 });
 
 describe('generated auth config for Better Auth 1.7', () => {
-	it('emits adapterConfig with camelCase/usePlural/provider and imports apiKey from @better-auth/api-key', async () => {
-		const configFile = join(runtime_directory, 'auth/__generated__/config.js');
-		const clientConfigFile = join(runtime_directory, 'auth/__generated__/client-config.js');
-		const prevConfig = await readFile(configFile, 'utf-8').catch(() => null);
-		const prevClientConfig = await readFile(clientConfigFile, 'utf-8').catch(() => null);
+	it('emits adapterConfig with camelCase/usePlural/provider and imports apiKey from @better-auth/api-key', () => {
+		const content = buildAuthConfigCode(
+			{
+				camelCase: false,
+				usePlural: true,
+				plugins: { apiKey: true }
+			},
+			{ provider: 'sqlite' }
+		);
 
-		try {
-			await generateAuthConfig(
-				{
-					camelCase: false,
-					usePlural: true,
-					plugins: { apiKey: true }
-				},
-				{ provider: 'sqlite' }
-			);
-
-			const content = await readFile(configFile, 'utf-8');
-			expect(content).toContain("import { apiKey } from '@better-auth/api-key';");
-			expect(content).not.toMatch(
-				/import\s*\{[^}]*\bapiKey\b[^}]*\}\s*from\s*'better-auth\/plugins'/
-			);
-			expect(content).toContain('export const adapterConfig = {');
-			expect(content).toContain('"provider": "sqlite"');
-			expect(content).toContain('"camelCase": false');
-			expect(content).toContain('"usePlural": true');
-		} finally {
-			if (prevConfig !== null) await writeFile(configFile, prevConfig, 'utf-8');
-			else await rm(configFile, { force: true });
-			if (prevClientConfig !== null) await writeFile(clientConfigFile, prevClientConfig, 'utf-8');
-			else await rm(clientConfigFile, { force: true });
-		}
+		expect(content).toContain("import { apiKey } from '@better-auth/api-key';");
+		expect(content).not.toMatch(
+			/import\s*\{[^}]*\bapiKey\b[^}]*\}\s*from\s*'better-auth\/plugins'/
+		);
+		expect(content).toContain('export const adapterConfig = {');
+		expect(content).toContain('"provider": "sqlite"');
+		expect(content).toContain('"camelCase": false');
+		expect(content).toContain('"usePlural": true');
 	});
 });
