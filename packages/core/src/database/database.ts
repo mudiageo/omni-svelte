@@ -97,6 +97,16 @@ async function importOmniDriver<T = any>(specifier: string): Promise<T> {
 	return (await import(/* @vite-ignore */ resolveOmniDriverSpecifier(specifier))) as T;
 }
 
+declare const __OMNI_DB_DIALECT__: string | undefined;
+
+/**
+ * Dialect whose drivers Omni's Vite plugin resolves from Omni's own dependency tree
+ * and bundles into SSR output. Undefined outside a Vite build (CLI, dev, tests),
+ * where `resolveOmniDriverSpecifier()` handles local resolution instead.
+ */
+const BUNDLED_DIALECT: string | undefined =
+	typeof __OMNI_DB_DIALECT__ === 'undefined' ? undefined : __OMNI_DB_DIALECT__;
+
 function normalizeLibsqlUrl(url: string): string {
 	const trimmed = url.trim();
 	if (trimmed === ':memory:' || trimmed.startsWith('file:') || trimmed.startsWith('libsql://')) {
@@ -120,13 +130,20 @@ async function createDrizzleInstance(
 	const driverPkg = getDriverPackageForDialect(resolved.dialect);
 
 	try {
-		// Resolve drivers from the installed omni-svelte package (pnpm-strict safe)
-		// and keep imports non-analyzable so unused dialect drivers aren't bundled.
+		// In Vite builds, the active dialect's drivers are statically analysable so the
+		// bundler resolves them from Omni's own dependency tree (serverless / pnpm-strict
+		// safe). Outside Vite, resolve them from the installed omni-svelte package.
 		if (resolved.dialect === 'sqlite') {
 			const libsqlUrl = normalizeLibsqlUrl(resolved.url);
 			ensureLocalSqliteDir(libsqlUrl);
-			const { createClient } = await importOmniDriver<any>('@libsql/client');
-			const { drizzle } = await importOmniDriver<any>('drizzle-orm/libsql');
+			const { createClient } =
+				BUNDLED_DIALECT === 'sqlite'
+					? await import('@libsql/client')
+					: await importOmniDriver<any>('@libsql/client');
+			const { drizzle } =
+				BUNDLED_DIALECT === 'sqlite'
+					? await import('drizzle-orm/libsql')
+					: await importOmniDriver<any>('drizzle-orm/libsql');
 			const client = createClient({
 				url: libsqlUrl,
 				...(resolved.authToken ? { authToken: resolved.authToken } : {})
@@ -135,14 +152,23 @@ async function createDrizzleInstance(
 		}
 
 		if (resolved.dialect === 'mysql') {
-			const mysql2 = await importOmniDriver<any>('mysql2/promise');
-			const { drizzle } = await importOmniDriver<any>('drizzle-orm/mysql2');
+			const mysql2 =
+				BUNDLED_DIALECT === 'mysql'
+					? await import('mysql2/promise')
+					: await importOmniDriver<any>('mysql2/promise');
+			const { drizzle } =
+				BUNDLED_DIALECT === 'mysql'
+					? await import('drizzle-orm/mysql2')
+					: await importOmniDriver<any>('drizzle-orm/mysql2');
 			const pool = mysql2.createPool({ uri: resolved.url, ...(poolConfig ?? {}) } as any);
 			return drizzle(pool, { schema, mode: 'default' });
 		}
 
 		// PostgreSQL (default explicit server DB)
-		const { drizzle } = await importOmniDriver<any>('drizzle-orm/postgres-js');
+		const { drizzle } =
+			BUNDLED_DIALECT === 'pg'
+				? await import('drizzle-orm/postgres-js')
+				: await importOmniDriver<any>('drizzle-orm/postgres-js');
 		const connection = pgObjectOpts ?? { url: resolved.url, ...(poolConfig ?? {}) };
 		return drizzle({ connection, schema });
 	} catch (err) {

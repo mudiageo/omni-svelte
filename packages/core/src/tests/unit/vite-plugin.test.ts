@@ -47,23 +47,37 @@ describe('omniSvelte Vite plugin', () => {
 	it('includes omni core plugins', () => {
 		const plugins = omniSvelte();
 		expect(plugins.find((p: any) => p.name === 'omni-svelte')).toBeDefined();
+		expect(plugins.find((p: any) => p.name === 'vite-plugin-omni-db-drivers')).toBeDefined();
 		expect(plugins.find((p: any) => p.name === 'vite-plugin-omni-virtual-aliases')).toBeDefined();
 	});
 
-	it('keeps optional database drivers external in SSR', () => {
-		const plugins = omniSvelte();
+	it('bundles only the active dialect drivers from Omni and keeps inactive dialects external', () => {
+		const plugins = omniSvelte({ database: { dialect: 'pg' } } as any);
 		const core = plugins.find((p: any) => p.name === 'omni-svelte') as any;
-		const config = core.config();
-		expect(config.ssr.external).toEqual(
+		const drivers = plugins.find((p: any) => p.name === 'vite-plugin-omni-db-drivers') as any;
+		const coreConfig = core.config();
+		const driverConfig = drivers.config({});
+
+		expect(driverConfig.define.__OMNI_DB_DIALECT__).toBe('"pg"');
+		expect(driverConfig.resolve.alias.map((a: any) => a.find)).toEqual([
+			'drizzle-orm/postgres-js',
+			'postgres'
+		]);
+		for (const alias of driverConfig.resolve.alias) {
+			expect(alias.replacement).toContain('node_modules');
+		}
+		expect(driverConfig.ssr.external).not.toContain('drizzle-orm/postgres-js');
+		expect(driverConfig.ssr.external).not.toContain('postgres');
+		expect(driverConfig.ssr.external).toEqual(
 			expect.arrayContaining([
 				'mysql2',
 				'mysql2/promise',
 				'drizzle-orm/mysql2',
 				'@libsql/client',
-				'drizzle-orm/libsql',
-				'drizzle-orm/postgres-js'
+				'drizzle-orm/libsql'
 			])
 		);
+		expect(coreConfig.ssr.external).not.toContain('drizzle-orm/postgres-js');
 	});
 
 	it('awaits configureDatabase in the $db virtual module', async () => {

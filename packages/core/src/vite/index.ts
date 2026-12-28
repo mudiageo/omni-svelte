@@ -13,6 +13,7 @@ import { generateAuthConfig } from '../runtime/auth/generator.js';
 import { buildAuthRegistry } from '../runtime/auth/registry.js';
 import { omniMigrationsPlugin } from './migrations.js';
 import { getDatabaseAmbientType, resolveDatabaseConfig } from '../database/dialect.js';
+import { getDbDriverExternal, plugin_omni_db_drivers } from './db-drivers.js';
 import { AUTH_SCHEMA_FILE } from '../paths.js';
 import { resolveNamingConfig } from '../naming.js';
 import type { KitConfig } from '@sveltejs/kit';
@@ -51,6 +52,7 @@ export function omni(omniConfig: OmniConfig = {} as OmniConfig): Plugin[] {
 	(corePlugin as any).omniNaming = resolveNamingConfig(omniConfig);
 	return [
 		corePlugin,
+		plugin_omni_db_drivers(omniConfig),
 		plugin_auth_resolver(omniConfig),
 		plugin_omni_virtual_aliases(omniConfig),
 		plugin_auth_codegen(omniConfig),
@@ -97,19 +99,11 @@ function omniCorePlugin(omniConfig: OmniConfig = {} as OmniConfig): Plugin {
 		name: 'omni-svelte',
 
 		config() {
-			// Keep optional database drivers external in SSR so Rolldown never bundles
+			// Keep inactive dialect drivers external in SSR so Rolldown never bundles
 			// unused dialects (e.g. mysql2 on a Postgres-only app).
 			return {
 				ssr: {
-					external: [
-						'mysql2',
-						'mysql2/promise',
-						'drizzle-orm/mysql2',
-						'@libsql/client',
-						'drizzle-orm/libsql',
-						'drizzle-orm/postgres-js',
-						'postgres'
-					]
+					external: getDbDriverExternal(omniConfig)
 				}
 			};
 		},
