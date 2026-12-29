@@ -1,4 +1,5 @@
 import type { NotificationChannel, NotificationRecord } from './index.js';
+import { getNotificationsSchemaSQL, NOTIFICATIONS_TABLE } from './schema.js';
 
 export interface NotificationDatabaseAdapter {
 	execute(sql: string): Promise<any>;
@@ -48,22 +49,13 @@ function toRecord(row: any): NotificationRecord {
 export class NotificationDatabaseStore {
 	constructor(
 		private db: NotificationDatabaseAdapter,
-		private table = 'omni_notifications'
+		private table = NOTIFICATIONS_TABLE
 	) {}
 
 	async init() {
-		await this.db.execute(`CREATE TABLE IF NOT EXISTS ${this.table} (
-			id TEXT PRIMARY KEY,
-			type TEXT NOT NULL,
-			notifiable_id TEXT NOT NULL,
-			channels TEXT NOT NULL,
-			title TEXT,
-			body TEXT,
-			action_url TEXT,
-			metadata TEXT,
-			read_at TEXT,
-			created_at TEXT NOT NULL
-		)`);
+		for (const stmt of getNotificationsSchemaSQL({ table: this.table })) {
+			await this.db.execute(stmt);
+		}
 	}
 
 	async save(record: NotificationRecord) {

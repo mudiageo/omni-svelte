@@ -5,7 +5,8 @@ import {
 	notifications,
 	markRead,
 	markAllRead,
-	__resetNotificationsForTests
+	__resetNotificationsForTests,
+	getNotificationsSchemaSQL
 } from '../../notifications/index.js';
 import { __resetQueueForTests, drainQueue, configureQueue } from '../../queue/index.js';
 import { __resetMailForTests, getSentMessages, configureMail } from '../../mail/index.js';
@@ -217,5 +218,18 @@ describe('notifications (routing & retries)', () => {
 		await new Promise((r) => setTimeout(r, 40));
 		await drainQueue();
 		expect((await notifications.for('u1').get()).map((n) => n.title)).toEqual(['Later']);
+	});
+});
+
+describe('notifications (schema helpers)', () => {
+	it('returns SQL to pre-create notifications table', () => {
+		const stmts = getNotificationsSchemaSQL({ dialect: 'sqlite', table: 'alerts' });
+		expect(stmts).toHaveLength(2);
+		expect(stmts[0]).toContain('CREATE TABLE IF NOT EXISTS alerts');
+		expect(stmts[0]).toContain('notifiable_id');
+		expect(stmts[1]).toContain('alerts_notifiable_idx');
+		expect(getNotificationsSchemaSQL({ dialect: 'mysql' })[0]).toContain(
+			'VARCHAR(191) PRIMARY KEY'
+		);
 	});
 });

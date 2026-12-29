@@ -3,6 +3,10 @@ import { send as sendMail } from '../mail/index.js';
 import { NotificationDatabaseStore } from './database-store.js';
 import type { NotificationDatabaseAdapter } from './database-store.js';
 
+export { getNotificationsSchemaSQL, NOTIFICATIONS_TABLE } from './schema.js';
+export type { NotificationSchemaDialect, NotificationSchemaOptions } from './schema.js';
+export type { NotificationDatabaseAdapter } from './database-store.js';
+
 /**
  * Omni Notifications - functional, zero-config.
  * Default channel: database (in-memory). Mail channel uses omni-svelte/mail.

@@ -28,6 +28,17 @@ configureNotifications({
 ## Available channels
 
 - `database` — in-memory feed by default, or persisted via `configureNotifications({ storage: 'database', database })`
+
+For migration-managed databases, you can pre-create the table:
+
+```ts
+import { getNotificationsSchemaSQL } from 'omni-svelte/notifications';
+
+for (const stmt of getNotificationsSchemaSQL({ dialect: 'postgres' })) {
+	await db.execute(stmt);
+}
+```
+
 - `mail` — uses `omni-svelte/mail`
 - `sms`, `push` — console output by default, or custom adapters
 - `slack`, `webhook` — `fetch` POST by default, or custom adapters
