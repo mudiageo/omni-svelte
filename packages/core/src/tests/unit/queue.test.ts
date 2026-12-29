@@ -290,3 +290,115 @@ describe('queue (database driver)', () => {
 		expect(after.completed_at).toBeTruthy();
 	});
 });
+
+describe('queue (cron, chains, batches)', () => {
+	beforeEach(() => {
+		__resetQueueForTests();
+		configureQueue({ driver: 'memory', default: 'default' });
+		vi.useRealTimers();
+	});
+
+	afterEach(() => {
+		__resetQueueForTests();
+		vi.useRealTimers();
+	});
+
+	it('parses @every, aliases, and 5-field cron with timezone', async () => {
+		const { parseCron } = await import('../../queue/cron.js');
+		const every = parseCron('@every 5m');
+		expect(every?.intervalMs).toBe(300_000);
+		expect(parseCron('@daily', 'UTC')?.next(new Date('2026-01-01T12:00:00Z'))).toEqual(
+			new Date('2026-01-02T00:00:00Z')
+		);
+		const everyFive = parseCron('*/5 * * * *');
+		expect(everyFive?.next(new Date('2026-01-01T12:01:00Z')).toISOString()).toBe(
+			'2026-01-01T12:05:00.000Z'
+		);
+		const weekdayMorning = parseCron('0 9 * * mon-fri', 'UTC');
+		// 2026-01-01 is Thursday; next 09:00 UTC is same day
+		expect(weekdayMorning?.next(new Date('2026-01-01T08:00:00Z')).toISOString()).toBe(
+			'2026-01-01T09:00:00.000Z'
+		);
+		expect(parseCron('not a cron')).toBeNull();
+	});
+
+	it('registers cron jobs and dedupes ticks', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+		const seen: number[] = [];
+		const job = defineJob({
+			name: 'tick',
+			cron: '@every 5s',
+			handle: async () => {
+				seen.push(Date.now());
+			}
+		});
+		expect(job.name).toBe('tick');
+		await vi.advanceTimersByTimeAsync(12_000);
+		await drainQueue();
+		expect(seen.length).toBe(2);
+	});
+
+	it('chains jobs by passing previous result and stops on failure', async () => {
+		const { chain } = await import('../../queue/index.js');
+		const seen: any[] = [];
+		defineJob({
+			name: 'first',
+			attempts: 1,
+			handle: async () => ({ value: 10 })
+		});
+		defineJob({
+			name: 'second',
+			attempts: 1,
+			handle: async ({ data }) => {
+				seen.push(data.__chainPrev);
+				return data.__chainPrev.value * 2;
+			}
+		});
+		defineJob({
+			name: 'third',
+			attempts: 1,
+			handle: async ({ data }) => {
+				seen.push(data.__chainPrev);
+				throw new Error('stop here');
+			}
+		});
+		defineJob({
+			name: 'fourth',
+			attempts: 1,
+			handle: async () => {
+				seen.push('should-not-run');
+			}
+		});
+		const res = await chain(
+			{ name: 'first', data: {} },
+			{ name: 'second', data: ({ result }) => ({ extra: result.value }) },
+			{ name: 'third', data: {} },
+			{ name: 'fourth', data: {} }
+		).dispatch();
+		expect(res.status).toBe('failed');
+		expect(res.failedAt).toBe(2);
+		expect(res.jobs).toHaveLength(3);
+		expect(seen).toEqual([{ value: 10 }, 20]);
+	});
+
+	it('tracks batch progress and invokes completion callbacks', async () => {
+		const { batch } = await import('../../queue/index.js');
+		const seen: number[] = [];
+		const onComplete = vi.fn();
+		defineJob({
+			name: 'batch-item',
+			attempts: 1,
+			handle: async ({ data }) => {
+				seen.push(data.n);
+			}
+		});
+		const b = await batch('batch-item', [{ n: 1 }, { n: 2 }], { onComplete });
+		expect(b.size).toBe(2);
+		await drainQueue();
+		const result = await b.wait();
+		expect(result.progress.completed).toBe(2);
+		expect(onComplete).toHaveBeenCalledTimes(1);
+		expect(seen.sort()).toEqual([1, 2]);
+	});
+});

@@ -1,4 +1,6 @@
 import { parseDuration } from '../utils/duration.js';
+import { parseCron } from './cron.js';
+import type { CronSchedule } from './cron.js';
 import { ValidationError, JobMaxAttemptsError, JobTimeoutError } from '../errors.js';
 import type {
 	Duration,
@@ -205,6 +207,7 @@ async function runJob(jobId: string): Promise<void> {
 			: await resultPromise;
 
 		job.status = 'completed';
+		job.result = result;
 		job.completedAt = new Date();
 		active.delete(jobId);
 		removePending(jobId);
@@ -276,11 +279,17 @@ export async function enqueue<T>(
 			: def?.uniqueFor !== undefined
 				? toMs(def.uniqueFor)
 				: undefined;
-	const uniqueKey = uniqueForMs ? makeUniqueKey(name, parsed) : undefined;
+	const uniqueKey =
+		options.uniqueKey ?? (uniqueForMs !== undefined ? makeUniqueKey(name, parsed) : undefined);
 	if (uniqueKey) {
 		const reserved = recentUnique.get(uniqueKey);
 		if (reserved && reserved.expiresAt > now) {
 			const existing = jobs.get(reserved.jobId);
+			if (existing) return existing as JobRecord<T>;
+		}
+		if (config.driver === 'database' && config.database && uniqueForMs !== undefined) {
+			const db = await getDbDriver();
+			const existing = await db?.findRecentUnique?.(uniqueKey, new Date(now - uniqueForMs));
 			if (existing) return existing as JobRecord<T>;
 		}
 	}
@@ -336,27 +345,52 @@ export async function enqueue<T>(
 	return job;
 }
 
-const cronTimers: Array<ReturnType<typeof setInterval>> = [];
-function parseCronToMs(expr: string): number | null {
-	const m = expr.match(/^@every\s+(\d+)(ms|s|m|h|d)$/);
-	if (m) return toMs(`${m[1]}${m[2]}` as any);
-	const min = expr.match(/^\*\/(\d+)\s+\*\s+\*\s+\*\s+\*$/);
-	if (min) return Number(min[1]) * 60_000;
-	return null;
+const cronTimers = new Set<ReturnType<typeof setTimeout>>();
+export interface CronOptions {
+	/** IANA timezone name (e.g. 'Africa/Lagos', 'UTC'). Defaults to local time. */
+	timezone?: string;
+	/** Dedupe window for cron ticks (defaults to one interval or 60s). */
+	uniqueFor?: Duration;
 }
-export function registerCron(name: string, expr: string, input: any = {}) {
-	const ms = parseCronToMs(expr);
-	if (!ms) {
-		console.warn(
-			`[omni] cron '${expr}' for job '${name}' not scheduled (unsupported). Use @every 5m or */5 * * * *.`
-		);
+
+export function registerCron(name: string, expr: string, input: any = {}, opts: CronOptions = {}) {
+	const schedule: CronSchedule | null = parseCron(expr, opts.timezone);
+	if (!schedule) {
+		console.warn(`[omni] cron '${expr}' for job '${name}' not scheduled (unsupported expression).`);
 		return () => {};
 	}
-	const t = setInterval(() => {
-		void enqueue(name, input).catch(console.error);
-	}, ms);
-	cronTimers.push(t);
-	return () => clearInterval(t);
+	let stopped = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const tick = () => {
+		if (stopped) return;
+		const now = new Date();
+		const next = schedule.next(now);
+		const delay = Math.max(0, next.getTime() - now.getTime());
+		timer = setTimeout(() => {
+			cronTimers.delete(timer!);
+			if (stopped) return;
+			const slot = next.getTime();
+			const uniqueForMs =
+				opts.uniqueFor !== undefined
+					? toMs(opts.uniqueFor)
+					: Math.max(schedule.intervalMs ?? 60_000, 60_000);
+			void enqueue(name, input, {
+				uniqueKey: `cron:${name}:${slot}`,
+				uniqueFor: uniqueForMs
+			}).catch(console.error);
+			tick();
+		}, delay);
+		cronTimers.add(timer);
+	};
+	tick();
+	const stop = () => {
+		stopped = true;
+		if (timer) {
+			clearTimeout(timer);
+			cronTimers.delete(timer);
+		}
+	};
+	return stop;
 }
 
 export function defineJob<
@@ -370,6 +404,7 @@ export function defineJob<
 		schema?: TSchema;
 		cron?: string;
 		cronInput?: TSchema extends { parse: (input: unknown) => infer T } ? T : unknown;
+		cronOptions?: CronOptions;
 	}
 ): JobHandle<TSchema extends { parse: (input: unknown) => infer T } ? T : unknown, TResult> & {
 	options: any;
@@ -378,12 +413,19 @@ export function defineJob<
 	const definition = def as unknown as JobDefinition<TInput, TResult> & {
 		cron?: string;
 		cronInput?: any;
+		cronOptions?: CronOptions;
 	};
 	if (!definition.name) throw new Error('defineJob: name is required');
 	if (typeof definition.handle !== 'function')
 		throw new Error(`defineJob(${definition.name}): handle is required`);
 	handlers.set(definition.name, definition as JobDefinition<any, any>);
-	if (definition.cron) registerCron(definition.name, definition.cron, definition.cronInput ?? {});
+	if (definition.cron)
+		registerCron(
+			definition.name,
+			definition.cron,
+			definition.cronInput ?? {},
+			definition.cronOptions
+		);
 
 	return {
 		name: definition.name,
@@ -480,27 +522,144 @@ export async function processPendingJobsOnce({
 	return ran;
 }
 
-export function chain(...steps: Array<{ name: string; data: any; options?: JobDispatchOptions }>) {
+export interface ChainStep<T = any> {
+	name: string;
+	data?: T | ((ctx: { result: any; chainId: string; index: number }) => T | Promise<T>);
+	options?: JobDispatchOptions;
+}
+
+export interface ChainResult {
+	chainId: string;
+	status: 'completed' | 'failed';
+	jobs: JobRecord<any>[];
+	result: any;
+	failedAt?: number;
+	error?: string;
+}
+
+/** Run jobs sequentially, passing each step's result into the next. Stops on failure. */
+export function chain(...steps: ChainStep<any>[]) {
 	return {
-		async dispatch() {
-			let last: any = null;
-			for (const step of steps) {
-				const record = await enqueue(
-					step.name,
-					{ ...(step.data ?? {}), __chainPrev: last },
-					step.options
-				);
+		async dispatch(): Promise<ChainResult> {
+			const chainId = crypto.randomUUID();
+			const records: JobRecord<any>[] = [];
+			let prevResult: any = null;
+			for (let i = 0; i < steps.length; i++) {
+				const step = steps[i];
+				const data =
+					typeof step.data === 'function'
+						? await (step.data as any)({ result: prevResult, chainId, index: i })
+						: step.data;
+				const payload = {
+					...(data ?? {}),
+					__chainPrev: prevResult,
+					__chainId: chainId,
+					__chainStep: i
+				};
+				const record = await enqueue(step.name, payload, step.options);
 				await drainQueue();
-				last = jobs.get(record.id);
+				const finished = jobs.get(record.id) ?? record;
+				records.push(finished);
+				if (finished.status === 'failed') {
+					return {
+						chainId,
+						status: 'failed',
+						jobs: records,
+						result: prevResult,
+						failedAt: i,
+						error: finished.error
+					};
+				}
+				prevResult = finished.result;
 			}
-			return last;
+			return { chainId, status: 'completed', jobs: records, result: prevResult };
 		}
 	};
 }
 
-export async function batch<T>(name: string, items: T[], options: JobDispatchOptions = {}) {
-	const records = await Promise.all(items.map((item) => enqueue(name, item, options)));
-	return { records, size: records.length };
+export interface BatchOptions extends JobDispatchOptions {
+	onComplete?: (result: BatchResult) => Promise<void> | void;
+	onFailure?: (result: BatchResult) => Promise<void> | void;
+}
+
+export interface BatchProgress {
+	total: number;
+	pending: number;
+	processing: number;
+	completed: number;
+	failed: number;
+}
+
+export interface BatchResult {
+	records: JobRecord<any>[];
+	progress: BatchProgress;
+}
+
+/** Get the current record for a dispatched job (memory or database). */
+export async function getJob(id: string): Promise<JobRecord<any> | undefined> {
+	const local = jobs.get(id);
+	if (local) return local;
+	if (config.driver === 'database' && config.database) {
+		const db = await getDbDriver();
+		const res = await db?.findById?.(id);
+		if (res) {
+			jobs.set(res.id, res);
+			return res;
+		}
+	}
+	return undefined;
+}
+
+export function batchProgress(records: JobRecord<any>[]): BatchProgress {
+	const progress: BatchProgress = {
+		total: records.length,
+		pending: 0,
+		processing: 0,
+		completed: 0,
+		failed: 0
+	};
+	for (const rec of records) {
+		const status = jobs.get(rec.id)?.status ?? rec.status;
+		progress[status] += 1;
+	}
+	return progress;
+}
+
+/** Dispatch a batch of jobs and optionally wait for progress/completion callbacks. */
+export async function batch<T>(
+	name: string,
+	items: T[],
+	options: BatchOptions = {}
+): Promise<{
+	records: JobRecord<T>[];
+	size: number;
+	progress: () => BatchProgress;
+	wait: () => Promise<BatchResult>;
+}> {
+	const { onComplete, onFailure, ...dispatchOptions } = options;
+	const records = await Promise.all(items.map((item) => enqueue(name, item, dispatchOptions)));
+	const refresh = async () => Promise.all(records.map((r) => getJob(r.id)));
+	const snapshot = (current: JobRecord<any>[]): BatchResult => ({
+		records: current,
+		progress: batchProgress(current)
+	});
+	const wait = async (): Promise<BatchResult> => {
+		let current = await refresh();
+		while (current.some((r) => r.status === 'pending' || r.status === 'processing')) {
+			await new Promise((r) => setTimeout(r, 25));
+			current = await refresh();
+		}
+		const result = snapshot(current);
+		if (result.progress.failed > 0) await onFailure?.(result);
+		else await onComplete?.(result);
+		return result;
+	};
+	return {
+		records,
+		size: records.length,
+		progress: () => batchProgress(records),
+		wait
+	};
 }
 
 export function __resetQueueForTests(): void {
@@ -509,8 +668,8 @@ export function __resetQueueForTests(): void {
 	active.clear();
 	recentUnique.clear();
 	handlers.clear();
-	for (const t of cronTimers) clearInterval(t);
-	cronTimers.length = 0;
+	for (const t of cronTimers) clearTimeout(t);
+	cronTimers.clear();
 	config = { default: 'default', driver: 'memory', concurrency: 1 };
 	dbDriver = null;
 	draining = null;

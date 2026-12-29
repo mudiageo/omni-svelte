@@ -42,6 +42,15 @@ function rowToJob(row: any): JobRecord<any> | null {
 		completedAt: dateOrUndefined(get('completed_at', 11)),
 		failedAt: dateOrUndefined(get('failed_at', 12)),
 		error: get('error', 13) ?? undefined,
+		result: (() => {
+			const raw = get('result', 18);
+			if (raw == null) return undefined;
+			try {
+				return typeof raw === 'string' ? JSON.parse(raw) : raw;
+			} catch {
+				return raw;
+			}
+		})(),
 		timeoutMs: get('timeout_ms', 14) != null ? Number(get('timeout_ms', 14)) : undefined,
 		backoffMs: get('backoff_ms', 15) != null ? Number(get('backoff_ms', 15)) : 0,
 		backoffType: (get('backoff_type', 16) ?? 'fixed') as 'fixed' | 'exponential',
@@ -86,14 +95,16 @@ export class DatabaseQueueDriver {
 			timeout_ms INTEGER,
 			backoff_ms INTEGER,
 			backoff_type TEXT,
-			unique_key TEXT
+			unique_key TEXT,
+			result TEXT
 		)`);
 		// Best-effort column upgrades for tables created by earlier versions.
 		for (const col of [
 			'timeout_ms INTEGER',
 			'backoff_ms INTEGER',
 			'backoff_type TEXT',
-			'unique_key TEXT'
+			'unique_key TEXT',
+			'result TEXT'
 		]) {
 			try {
 				await this.db.execute(`ALTER TABLE ${this.table} ADD COLUMN ${col}`);
@@ -105,10 +116,24 @@ export class DatabaseQueueDriver {
 
 	async save(job: JobRecord<any>) {
 		await this.init();
-		const values = `(${esc(job.id)},${esc(job.name)},${esc(JSON.stringify(job.data))},${esc(job.queue)},${esc(job.status)},${job.attempts},${job.maxAttempts},${job.priority ?? 0},${esc(job.availableAt.toISOString())},${esc(job.createdAt.toISOString())},${job.processedAt ? esc(job.processedAt.toISOString()) : 'NULL'},${job.completedAt ? esc(job.completedAt.toISOString()) : 'NULL'},${job.failedAt ? esc(job.failedAt.toISOString()) : 'NULL'},${job.error ? esc(job.error) : 'NULL'},${job.timeoutMs ?? 'NULL'},${job.backoffMs ?? 'NULL'},${esc(job.backoffType ?? 'fixed')},${esc(job.uniqueKey)})`;
+		const values = `(${esc(job.id)},${esc(job.name)},${esc(JSON.stringify(job.data))},${esc(job.queue)},${esc(job.status)},${job.attempts},${job.maxAttempts},${job.priority ?? 0},${esc(job.availableAt.toISOString())},${esc(job.createdAt.toISOString())},${job.processedAt ? esc(job.processedAt.toISOString()) : 'NULL'},${job.completedAt ? esc(job.completedAt.toISOString()) : 'NULL'},${job.failedAt ? esc(job.failedAt.toISOString()) : 'NULL'},${job.error ? esc(job.error) : 'NULL'},${job.timeoutMs ?? 'NULL'},${job.backoffMs ?? 'NULL'},${esc(job.backoffType ?? 'fixed')},${esc(job.uniqueKey)},${job.result !== undefined ? esc(JSON.stringify(job.result)) : 'NULL'})`;
 		await this.db.execute(
-			`INSERT INTO ${this.table} (id,name,data,queue,status,attempts,max_attempts,priority,available_at,created_at,processed_at,completed_at,failed_at,error,timeout_ms,backoff_ms,backoff_type,unique_key) VALUES ${values} ON CONFLICT(id) DO UPDATE SET name=excluded.name,data=excluded.data,queue=excluded.queue,status=excluded.status,attempts=excluded.attempts,max_attempts=excluded.max_attempts,priority=excluded.priority,available_at=excluded.available_at,created_at=excluded.created_at,processed_at=excluded.processed_at,completed_at=excluded.completed_at,failed_at=excluded.failed_at,error=excluded.error,timeout_ms=excluded.timeout_ms,backoff_ms=excluded.backoff_ms,backoff_type=excluded.backoff_type,unique_key=excluded.unique_key`
+			`INSERT INTO ${this.table} (id,name,data,queue,status,attempts,max_attempts,priority,available_at,created_at,processed_at,completed_at,failed_at,error,timeout_ms,backoff_ms,backoff_type,unique_key,result) VALUES ${values} ON CONFLICT(id) DO UPDATE SET name=excluded.name,data=excluded.data,queue=excluded.queue,status=excluded.status,attempts=excluded.attempts,max_attempts=excluded.max_attempts,priority=excluded.priority,available_at=excluded.available_at,created_at=excluded.created_at,processed_at=excluded.processed_at,completed_at=excluded.completed_at,failed_at=excluded.failed_at,error=excluded.error,timeout_ms=excluded.timeout_ms,backoff_ms=excluded.backoff_ms,backoff_type=excluded.backoff_type,unique_key=excluded.unique_key,result=excluded.result`
 		);
+	}
+
+	async findById(id: string): Promise<JobRecord<any> | null> {
+		await this.init();
+		const res = await this.db.execute(`SELECT * FROM ${this.table} WHERE id=${esc(id)} LIMIT 1`);
+		return (asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[])[0] ?? null;
+	}
+
+	async findRecentUnique(uniqueKey: string, since: Date): Promise<JobRecord<any> | null> {
+		await this.init();
+		const res = await this.db.execute(
+			`SELECT * FROM ${this.table} WHERE unique_key=${esc(uniqueKey)} AND created_at >= ${esc(since.toISOString())} ORDER BY created_at DESC LIMIT 1`
+		);
+		return (asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[])[0] ?? null;
 	}
 
 	async listDue(opts: { queues?: string[]; limit?: number } = {}): Promise<JobRecord<any>[]> {

@@ -22,6 +22,8 @@ export interface JobDispatchOptions {
 	backoff?: number | { type?: 'fixed' | 'exponential'; delay: Duration };
 	timeout?: Duration;
 	uniqueFor?: Duration;
+	/** Explicit deduplication key (overrides payload-derived key). */
+	uniqueKey?: string;
 }
 
 export interface JobRecord<T = unknown> {
@@ -42,6 +44,7 @@ export interface JobRecord<T = unknown> {
 	completedAt?: Date;
 	failedAt?: Date;
 	error?: string;
+	result?: unknown;
 	uniqueKey?: string;
 }
 
