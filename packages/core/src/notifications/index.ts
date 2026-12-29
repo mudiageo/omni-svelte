@@ -151,6 +151,7 @@ export class NotificationDeliveryError extends Error {
 let notificationConfig: NotificationConfig = { storage: 'memory' };
 let dbStore: NotificationDatabaseStore | null = null;
 const store: NotificationRecord[] = [];
+const recentById = new Map<string, NotificationRecord>();
 const deliveredChannels = new Map<string, Set<NotificationChannel>>();
 const notificationDefs = new Map<string, NotificationDef<any, any>>();
 
@@ -171,9 +172,16 @@ function getNotifiableId(user: any): string {
 }
 
 function syncCache(record: NotificationRecord) {
+	recentById.set(record.id, record);
+	if (recentById.size > 2000) {
+		const first = recentById.keys().next().value;
+		if (first) recentById.delete(first);
+	}
+	if (dbStore) return; // DB is source of truth
 	const idx = store.findIndex((r) => r.id === record.id);
 	if (idx >= 0) store[idx] = record;
 	else store.unshift(record);
+	if (store.length > 1000) store.length = 1000;
 }
 
 export function defineNotification<TInput = void, TUser = any>(
@@ -302,7 +310,19 @@ async function deliverNotification<TInput, TUser>(
 						headers: { 'content-type': 'application/json' },
 						body: JSON.stringify({ text: msg.text })
 					});
-				} else console.log(`[omni:slack] ${msg.text}`);
+				} else {
+					const url = msg.webhookUrl;
+					if (url) {
+						const res = await fetch(url, {
+							method: 'POST',
+							headers: { 'content-type': 'application/json' },
+							body: JSON.stringify({ text: msg.text })
+						});
+						if (!res.ok) throw new Error(`[omni:notification:slack] failed (${res.status})`);
+					} else {
+						console.log(`[omni:slack] ${msg.text}`);
+					}
+				}
 				return 'slack';
 			}).then((ok) => ok && succeeded.add('slack'))
 		);
@@ -324,9 +344,12 @@ async function deliverNotification<TInput, TUser>(
 		);
 	}
 	await Promise.all(tasks);
-	deliveredChannels.set(notificationId, succeeded);
 	const failed = baseVia.filter((c) => !succeeded.has(c));
-	if (failed.length && opts.throwOnFailure) throw new NotificationDeliveryError(failed);
+	if (failed.length && opts.throwOnFailure) {
+		deliveredChannels.set(notificationId, succeeded);
+		throw new NotificationDeliveryError(failed);
+	}
+	deliveredChannels.delete(notificationId);
 	return record;
 }
 
@@ -373,12 +396,12 @@ export async function notify<TUser>(
 		}
 	);
 	// Wait for the queue to finish all delivery attempts (including retries).
-	for (let i = 0; i < 500; i++) {
+	for (let i = 0; i < 3000; i++) {
 		const current = await getJob(job.id);
 		if (current && (current.status === 'completed' || current.status === 'failed')) break;
 		await new Promise((r) => setTimeout(r, 10));
 	}
-	return store.find((r) => r.id === notificationId) ?? null;
+	return recentById.get(notificationId) ?? store.find((r) => r.id === notificationId) ?? null;
 }
 
 notify.later = async <TUser>(
@@ -472,6 +495,7 @@ export function getNotificationStore(): readonly NotificationRecord[] {
 
 export function __resetNotificationsForTests(): void {
 	store.length = 0;
+	recentById.clear();
 	deliveredChannels.clear();
 	deliveryJob = null;
 	notificationConfig = { storage: 'memory' };

@@ -47,22 +47,34 @@ function toRecord(row: any): NotificationRecord {
 
 /** SQL-backed notification store for adapters exposing `execute(sql)`. */
 export class NotificationDatabaseStore {
+	private initialized = false;
 	constructor(
 		private db: NotificationDatabaseAdapter,
 		private table = NOTIFICATIONS_TABLE
 	) {}
 
 	async init() {
+		if (this.initialized) return;
 		for (const stmt of getNotificationsSchemaSQL({ table: this.table })) {
 			await this.db.execute(stmt);
 		}
+		this.initialized = true;
 	}
 
 	async save(record: NotificationRecord) {
 		await this.init();
-		await this.db.execute(
-			`INSERT INTO ${this.table} (id,type,notifiable_id,channels,title,body,action_url,metadata,read_at,created_at) VALUES (${esc(record.id)},${esc(record.type)},${esc(record.notifiableId)},${esc(JSON.stringify(record.channels))},${esc(record.title)},${esc(record.body)},${esc(record.actionUrl)},${esc(record.metadata ? JSON.stringify(record.metadata) : null)},${record.readAt ? esc(record.readAt.toISOString()) : 'NULL'},${esc(record.createdAt.toISOString())}) ON CONFLICT(id) DO UPDATE SET type=excluded.type,notifiable_id=excluded.notifiable_id,channels=excluded.channels,title=excluded.title,body=excluded.body,action_url=excluded.action_url,metadata=excluded.metadata,read_at=excluded.read_at,created_at=excluded.created_at`
-		);
+		const cols =
+			'(id,type,notifiable_id,channels,title,body,action_url,metadata,read_at,created_at)';
+		const vals = `(${esc(record.id)},${esc(record.type)},${esc(record.notifiableId)},${esc(JSON.stringify(record.channels))},${esc(record.title)},${esc(record.body)},${esc(record.actionUrl)},${esc(record.metadata ? JSON.stringify(record.metadata) : null)},${record.readAt ? esc(record.readAt.toISOString()) : 'NULL'},${esc(record.createdAt.toISOString())})`;
+		const sql = `INSERT INTO ${this.table} ${cols} VALUES ${vals} ON CONFLICT(id) DO UPDATE SET type=excluded.type,notifiable_id=excluded.notifiable_id,channels=excluded.channels,title=excluded.title,body=excluded.body,action_url=excluded.action_url,metadata=excluded.metadata,read_at=excluded.read_at,created_at=excluded.created_at`;
+		try {
+			await this.db.execute(sql);
+		} catch {
+			// MySQL fallback
+			await this.db.execute(
+				`INSERT INTO ${this.table} ${cols} VALUES ${vals} ON DUPLICATE KEY UPDATE type=VALUES(type),notifiable_id=VALUES(notifiable_id),channels=VALUES(channels),title=VALUES(title),body=VALUES(body),action_url=VALUES(action_url),metadata=VALUES(metadata),read_at=VALUES(read_at),created_at=VALUES(created_at)`
+			);
+		}
 	}
 
 	async list(

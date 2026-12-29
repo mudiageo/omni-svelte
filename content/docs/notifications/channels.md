@@ -111,4 +111,4 @@ configureNotifications({ attempts: 3, backoff: '2s' });
 
 ## Planned
 
-- user notification preference storage
+- richer provider-specific adapters (APNs native, Slack Block Kit helpers, vendor webhook signatures)

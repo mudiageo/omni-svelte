@@ -60,15 +60,18 @@ function asRows(res: any): any[] {
 }
 
 export class DatabaseNotificationPreferenceStore implements NotificationPreferenceStore {
+	private initialized = false;
 	constructor(
 		private db: NotificationPreferenceDatabaseAdapter,
 		private table = DEFAULT_TABLE
 	) {}
 
 	async init() {
+		if (this.initialized) return;
 		for (const stmt of getNotificationPreferencesSchemaSQL({ table: this.table })) {
 			await this.db.execute(stmt);
 		}
+		this.initialized = true;
 	}
 
 	async get(userId: string): Promise<NotificationPreference | null> {
@@ -89,9 +92,14 @@ export class DatabaseNotificationPreferenceStore implements NotificationPreferen
 	async set(userId: string, preference: NotificationPreference): Promise<void> {
 		await this.init();
 		const now = new Date().toISOString();
-		await this.db.execute(
-			`INSERT INTO ${this.table} (user_id, preferences, updated_at) VALUES (${esc(userId)},${esc(JSON.stringify(preference))},${esc(now)}) ON CONFLICT(user_id) DO UPDATE SET preferences=excluded.preferences, updated_at=excluded.updated_at`
-		);
+		const sql = `INSERT INTO ${this.table} (user_id, preferences, updated_at) VALUES (${esc(userId)},${esc(JSON.stringify(preference))},${esc(now)}) ON CONFLICT(user_id) DO UPDATE SET preferences=excluded.preferences, updated_at=excluded.updated_at`;
+		try {
+			await this.db.execute(sql);
+		} catch {
+			await this.db.execute(
+				`INSERT INTO ${this.table} (user_id, preferences, updated_at) VALUES (${esc(userId)},${esc(JSON.stringify(preference))},${esc(now)}) ON DUPLICATE KEY UPDATE preferences=VALUES(preferences), updated_at=VALUES(updated_at)`
+			);
+		}
 	}
 }
 
