@@ -144,3 +144,22 @@ it('supports batch dispatch', async () => {
 	await drainQueue();
 	expect(seen.sort()).toEqual([1, 2]);
 });
+
+it('persists jobs to a database adapter when driver=database', async () => {
+	__resetQueueForTests();
+	const calls: string[] = [];
+	const db = {
+		execute: async (sql: string) => {
+			calls.push(sql);
+			return [];
+		}
+	};
+	configureQueue({ driver: 'database', default: 'default', database: db } as any);
+	const job = defineJob({ name: 'dbjob', handle: async () => 'ok' });
+	await job.dispatch({ hello: 'world' });
+	await drainQueue();
+	expect(calls.some((s) => s.includes('CREATE TABLE IF NOT EXISTS'))).toBe(true);
+	expect(calls.some((s) => s.includes('INSERT OR REPLACE INTO'))).toBe(true);
+	expect(calls.some((s) => s.includes('dbjob'))).toBe(true);
+	__resetQueueForTests();
+});

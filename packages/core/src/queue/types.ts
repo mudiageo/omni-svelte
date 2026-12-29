@@ -1,9 +1,17 @@
 export type Duration = string | number;
 
+export interface QueueDatabaseAdapter {
+	execute(sql: string): Promise<unknown>;
+}
+
 export interface QueueConfig {
 	default?: string;
 	driver?: 'memory' | 'redis' | 'database';
 	concurrency?: number;
+	/** Database adapter for driver='database' (expects execute(sql) returning rows/ok). */
+	database?: QueueDatabaseAdapter;
+	/** Poll interval for workers using database driver (ms). */
+	pollIntervalMs?: number;
 }
 
 export interface JobDispatchOptions {

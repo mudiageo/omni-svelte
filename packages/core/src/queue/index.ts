@@ -17,7 +17,8 @@ export type {
 	JobDispatchOptions,
 	JobHandle,
 	JobRecord,
-	QueueConfig
+	QueueConfig,
+	QueueDatabaseAdapter
 } from './types.js';
 
 let config: Required<Pick<QueueConfig, 'default' | 'driver' | 'concurrency'>> = {
@@ -291,12 +292,21 @@ export async function enqueue<T>(
 		recentUnique.set(uniqueKey, { expiresAt: now + uniqueForMs, jobId: job.id });
 	}
 
-	if (config.driver === 'memory') {
+	if (config.driver === 'database' && (config as any).database) {
+		try {
+			const db = await getDbDriver();
+			if (db) await db.save(job);
+		} catch (e) {
+			console.warn('[omni] queue db save failed:', e);
+		}
+	}
+
+	if (config.driver === 'memory' || config.driver === 'database') {
 		wakeDrain();
 		scheduleDrain();
 	} else {
 		console.warn(
-			`[omni] queue driver '${config.driver}' not implemented yet; job '${name}' was enqueued in memory only.`
+			`[omni] queue driver '${config.driver}' not fully implemented; job '${name}' was enqueued in memory fallback.`
 		);
 		wakeDrain();
 		scheduleDrain();
@@ -440,6 +450,7 @@ export function __resetQueueForTests(): void {
 	for (const t of cronTimers) clearInterval(t);
 	cronTimers.length = 0;
 	config = { default: 'default', driver: 'memory', concurrency: 1 };
+	dbDriver = null;
 	draining = null;
 	wake = null;
 }
