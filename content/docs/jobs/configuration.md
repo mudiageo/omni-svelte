@@ -87,5 +87,22 @@ Examples: `'500ms'`, `'10s'`, `'5m'`, `'1h'`, `'1d'`.
 ## Coming next
 
 - Redis/BullMQ driver and multi-worker heartbeats
-- Redis/BullMQ driver and persisted cron last-run timestamps
+- Persisted cron last-run timestamps across multiple workers
 - Dev inspector/test fake helpers
+
+### Redis / BullMQ driver
+
+Install the optional `bullmq` (and `ioredis`) packages, then configure the connection:
+
+```ts
+import { configureQueue } from 'omni-svelte/queue';
+
+configureQueue({
+	driver: 'redis',
+	default: 'default',
+	redis: { connection: { host: 'localhost', port: 6379 }, prefix: 'omni' }
+});
+```
+
+`startWorker()` starts BullMQ workers for the configured queues and `stop()` closes them
+gracefully. Dependencies are loaded lazily, so zero-config apps never need Redis.

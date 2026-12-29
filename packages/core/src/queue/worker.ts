@@ -1,4 +1,9 @@
-import { getQueueConfig, processPendingJobsOnce, recoverStuckJobs } from './index.js';
+import {
+	getQueueConfig,
+	processPendingJobsOnce,
+	recoverStuckJobs,
+	startRedisWorker
+} from './index.js';
 
 export interface StartWorkerOptions {
 	queues?: string[];
@@ -21,6 +26,37 @@ export interface WorkerHandle {
 
 export function startWorker(options: StartWorkerOptions = {}): WorkerHandle {
 	const cfg = getQueueConfig() as any;
+	if (cfg.driver === 'redis') {
+		let stopped = false;
+		let closeRedis: (() => void) | undefined;
+		const done = startRedisWorker({
+			queues: options.queues,
+			concurrency: options.concurrency
+		}).then(
+			(handle) =>
+				new Promise<void>((resolve) => {
+					let closing = false;
+					closeRedis = () => {
+						if (closing) return;
+						closing = true;
+						void handle.stop().finally(resolve);
+					};
+					options.signal?.addEventListener('abort', closeRedis, { once: true });
+					if (stopped) closeRedis();
+				})
+		);
+		return {
+			get running() {
+				return !stopped;
+			},
+			done,
+			async stop() {
+				stopped = true;
+				closeRedis?.();
+				await done;
+			}
+		};
+	}
 	const intervalMs = options.intervalMs ?? cfg.pollIntervalMs ?? 1000;
 	const queues = options.queues;
 	const concurrency = options.concurrency ?? cfg.concurrency ?? 1;

@@ -20,16 +20,29 @@ export type {
 	JobHandle,
 	JobRecord,
 	QueueConfig,
-	QueueDatabaseAdapter
+	QueueDatabaseAdapter,
+	RedisQueueConfig
 } from './types.js';
 
 let config: Required<Pick<QueueConfig, 'default' | 'driver' | 'concurrency'>> &
-	Pick<QueueConfig, 'database' | 'pollIntervalMs'> = {
+	Pick<QueueConfig, 'database' | 'pollIntervalMs' | 'redis'> = {
 	default: 'default',
 	driver: 'memory',
 	concurrency: 1
 };
 let dbDriver: any = null;
+let redisDriver: any = null;
+
+async function getRedisDriver(): Promise<any> {
+	if (!redisDriver) {
+		const mod = await import('./redis-driver.js');
+		redisDriver = new mod.RedisQueueDriver(
+			config.redis ?? {},
+			config.redis?.queueName ?? config.default
+		);
+	}
+	return redisDriver;
+}
 async function getDbDriver(): Promise<any> {
 	if (!dbDriver && config.database) {
 		const mod = await import('./database-driver.js');
@@ -105,9 +118,11 @@ export function configureQueue(next: QueueConfig): void {
 		driver: next.driver ?? config.driver,
 		concurrency: next.concurrency ?? config.concurrency,
 		database: next.database ?? config.database,
-		pollIntervalMs: next.pollIntervalMs ?? config.pollIntervalMs
+		pollIntervalMs: next.pollIntervalMs ?? config.pollIntervalMs,
+		redis: next.redis ?? config.redis
 	};
 	dbDriver = null;
+	redisDriver = null;
 }
 
 export function getQueueConfig(): Readonly<typeof config> {
@@ -322,7 +337,13 @@ export async function enqueue<T>(
 		recentUnique.set(uniqueKey, { expiresAt: now + uniqueForMs, jobId: job.id });
 	}
 
-	if (config.driver === 'database' && (config as any).database) {
+	if (config.driver === 'redis') {
+		const driver = await getRedisDriver();
+		await driver.enqueue(job);
+		return job;
+	}
+
+	if (config.driver === 'database' && config.database) {
 		try {
 			const db = await getDbDriver();
 			if (db) await db.save(job);
@@ -331,16 +352,8 @@ export async function enqueue<T>(
 		}
 	}
 
-	if (config.driver === 'memory' || config.driver === 'database') {
-		wakeDrain();
-		scheduleDrain();
-	} else {
-		console.warn(
-			`[omni] queue driver '${config.driver}' not fully implemented; job '${name}' was enqueued in memory fallback.`
-		);
-		wakeDrain();
-		scheduleDrain();
-	}
+	wakeDrain();
+	scheduleDrain();
 
 	return job;
 }
@@ -521,6 +534,17 @@ export async function processPendingJobsOnce({
 }
 
 /** Reset jobs left in `processing` past `staleMs` back to `pending` (database driver only). */
+/** Start a BullMQ-backed worker for driver='redis'. */
+export async function startRedisWorker(
+	opts: {
+		queues?: string[];
+		concurrency?: number;
+	} = {}
+): Promise<{ stop(): Promise<void> }> {
+	const driver = await getRedisDriver();
+	return driver.start(handlers, opts);
+}
+
 export async function recoverStuckJobs(staleMs = 10 * 60 * 1000): Promise<void> {
 	if (config.driver !== 'database' || !config.database) return;
 	const db = await getDbDriver();
@@ -668,6 +692,7 @@ export async function batch<T>(
 }
 
 export function __resetQueueForTests(): void {
+	redisDriver = null;
 	jobs.clear();
 	pending.length = 0;
 	active.clear();

@@ -493,3 +493,99 @@ describe('queue (worker)', () => {
 		sqlite.close();
 	});
 });
+
+describe('queue (redis / BullMQ driver)', () => {
+	beforeEach(() => {
+		__resetQueueForTests();
+		configureQueue({ driver: 'memory', default: 'default' });
+		vi.useRealTimers();
+	});
+
+	afterEach(() => {
+		__resetQueueForTests();
+		vi.useRealTimers();
+	});
+
+	it('enqueues jobs via BullMQ and runs workers with registered handlers', async () => {
+		const added: Array<{ name: string; data: any; opts: any }> = [];
+		let processor: ((job: any) => Promise<any>) | undefined;
+		let failureHandler: ((job: any, error: Error) => void) | undefined;
+		const closed = vi.fn();
+		const fakeBullmq = {
+			Queue: class {
+				async add(name: string, data: any, opts: any) {
+					added.push({ name, data, opts });
+					return { id: opts.jobId ?? 'generated' };
+				}
+			},
+			Worker: class {
+				constructor(_name: string, fn: (job: any) => Promise<any>) {
+					processor = fn;
+				}
+				on(event: string, fn: (job: any, error: Error) => void) {
+					if (event === 'failed') failureHandler = fn;
+				}
+				async close() {
+					closed();
+				}
+			}
+		};
+		configureQueue({ driver: 'redis', default: 'emails', redis: { bullmq: fakeBullmq } });
+		const completed = vi.fn();
+		const failed = vi.fn();
+		defineJob({
+			name: 'send',
+			attempts: 3,
+			backoff: { type: 'exponential', delay: 200 },
+			handle: async ({ data, attempt }) => {
+				if (data.fail) throw new Error('boom');
+				return `done-${attempt}`;
+			},
+			completed,
+			failed
+		});
+		const rec = await dispatch('send', { to: 'a@example.com' }, { priority: 5, uniqueKey: 'k1' });
+		expect(added).toHaveLength(1);
+		expect(added[0]).toMatchObject({ name: 'send', data: { to: 'a@example.com' } });
+		expect(added[0].opts).toMatchObject({
+			jobId: 'k1',
+			attempts: 3,
+			backoff: { type: 'exponential', delay: 200 },
+			priority: 5
+		});
+		expect(rec.queue).toBe('emails');
+
+		const { startWorker } = await import('../../queue/worker.js');
+		const worker = startWorker({ concurrency: 2 });
+		await new Promise((r) => setTimeout(r, 0));
+		expect(processor).toBeDefined();
+		const result = await processor!({
+			id: '1',
+			name: 'send',
+			data: { to: 'a@example.com' },
+			attemptsMade: 0,
+			opts: { attempts: 3 }
+		});
+		expect(result).toBe('done-1');
+		expect(completed).toHaveBeenCalledTimes(1);
+
+		const failingJob = {
+			id: '2',
+			name: 'send',
+			data: { fail: true },
+			attemptsMade: 3,
+			opts: { attempts: 3 }
+		};
+		await expect(processor!(failingJob)).rejects.toThrow('boom');
+		failureHandler!(failingJob, new Error('boom'));
+		expect(failed).toHaveBeenCalledTimes(1);
+
+		await worker.stop();
+		expect(closed).toHaveBeenCalled();
+	});
+
+	it('reports a clear error when bullmq is not installed', async () => {
+		configureQueue({ driver: 'redis', default: 'default', redis: {} });
+		await expect(dispatch('missing', {})).rejects.toThrow(/bullmq/);
+	});
+});

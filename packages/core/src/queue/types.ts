@@ -4,6 +4,17 @@ export interface QueueDatabaseAdapter {
 	execute(sql: string): Promise<unknown>;
 }
 
+export interface RedisQueueConfig {
+	/** ioredis connection options or an existing Redis client. */
+	connection?: any;
+	/** BullMQ key prefix. */
+	prefix?: string;
+	/** BullMQ queue name (defaults to `default`). */
+	queueName?: string;
+	/** Optional preloaded `bullmq` module (useful for tests or custom bundlers). */
+	bullmq?: any;
+}
+
 export interface QueueConfig {
 	default?: string;
 	driver?: 'memory' | 'redis' | 'database';
@@ -12,6 +23,8 @@ export interface QueueConfig {
 	database?: QueueDatabaseAdapter;
 	/** Poll interval for workers using database driver (ms). */
 	pollIntervalMs?: number;
+	/** BullMQ/Redis connection options for driver='redis'. */
+	redis?: RedisQueueConfig;
 }
 
 export interface JobDispatchOptions {
