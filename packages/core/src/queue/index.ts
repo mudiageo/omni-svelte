@@ -139,19 +139,10 @@ export function getQueueConfig(): Readonly<typeof config> {
 
 function scheduleDrain(): void {
 	if (config.driver !== 'memory') return;
-	if (!draining) {
-		draining = (async () => {
-			try {
-				await drainQueue();
-			} finally {
-				draining = null;
-				if (pending.some((id) => jobs.get(id)?.status === 'pending')) scheduleDrain();
-			}
-		})();
-	}
+	void drainQueue();
 }
 
-export async function drainQueue(): Promise<void> {
+async function drainLoop(): Promise<void> {
 	// Process until no pending jobs are available now.
 	// eslint-disable-next-line no-constant-condition
 	while (true) {
@@ -207,6 +198,24 @@ export async function drainQueue(): Promise<void> {
 			});
 		}
 	}
+}
+
+export async function drainQueue(): Promise<void> {
+	if (config.driver !== 'memory') return;
+	if (draining) {
+		await draining;
+		if (pending.some((id) => jobs.get(id)?.status === 'pending')) return drainQueue();
+		return;
+	}
+	draining = (async () => {
+		try {
+			await drainLoop();
+		} finally {
+			draining = null;
+		}
+	})();
+	await draining;
+	if (pending.some((id) => jobs.get(id)?.status === 'pending')) return drainQueue();
 }
 
 async function runJob(jobId: string): Promise<void> {
@@ -357,13 +366,25 @@ export async function enqueue<T>(
 		options.uniqueKey ?? (uniqueForMs !== undefined ? makeUniqueKey(name, parsed) : undefined);
 	if (uniqueKey) {
 		const reserved = recentUnique.get(uniqueKey);
-		if (reserved && reserved.expiresAt > now) {
+		if (reserved && (reserved.expiresAt === Infinity || reserved.expiresAt > now)) {
 			const existing = jobs.get(reserved.jobId);
+			if (existing && (existing.status === 'pending' || existing.status === 'processing')) {
+				return existing as JobRecord<T>;
+			}
+			recentUnique.delete(uniqueKey);
+		}
+		if (config.driver === 'memory') {
+			const existing = [...jobs.values()].find(
+				(j) => j.uniqueKey === uniqueKey && (j.status === 'pending' || j.status === 'processing')
+			);
 			if (existing) return existing as JobRecord<T>;
 		}
-		if (config.driver === 'database' && config.database && uniqueForMs !== undefined) {
+		if (config.driver === 'database' && config.database) {
 			const db = await getDbDriver();
-			const existing = await db?.findRecentUnique?.(uniqueKey, new Date(now - uniqueForMs));
+			const existing =
+				uniqueForMs !== undefined
+					? await db?.findRecentUnique?.(uniqueKey, new Date(now - uniqueForMs))
+					: await db?.findActiveByUniqueKey?.(uniqueKey);
 			if (existing) return existing as JobRecord<T>;
 		}
 	}
@@ -407,8 +428,11 @@ export async function enqueue<T>(
 	jobs.set(job.id, job as JobRecord<any>);
 	pending.push(job.id);
 	pending.sort((a, b) => (jobs.get(b)?.priority ?? 0) - (jobs.get(a)?.priority ?? 0));
-	if (uniqueKey && uniqueForMs) {
-		recentUnique.set(uniqueKey, { expiresAt: now + uniqueForMs, jobId: job.id });
+	if (uniqueKey) {
+		recentUnique.set(uniqueKey, {
+			expiresAt: uniqueForMs ? now + uniqueForMs : Infinity,
+			jobId: job.id
+		});
 	}
 
 	wakeDrain();

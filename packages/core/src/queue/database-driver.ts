@@ -118,7 +118,15 @@ export class DatabaseQueueDriver {
 	async findRecentUnique(uniqueKey: string, since: Date): Promise<JobRecord<any> | null> {
 		await this.init();
 		const res = await this.db.execute(
-			`SELECT * FROM ${this.table} WHERE unique_key=${esc(uniqueKey)} AND created_at >= ${esc(since.toISOString())} ORDER BY created_at DESC LIMIT 1`
+			`SELECT * FROM ${this.table} WHERE unique_key=${esc(uniqueKey)} AND created_at >= ${esc(since.toISOString())} AND status != 'failed' ORDER BY created_at DESC LIMIT 1`
+		);
+		return (asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[])[0] ?? null;
+	}
+
+	async findActiveByUniqueKey(uniqueKey: string): Promise<JobRecord<any> | null> {
+		await this.init();
+		const res = await this.db.execute(
+			`SELECT * FROM ${this.table} WHERE unique_key=${esc(uniqueKey)} AND status IN ('pending','processing') ORDER BY created_at DESC LIMIT 1`
 		);
 		return (asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[])[0] ?? null;
 	}
