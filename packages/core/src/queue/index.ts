@@ -267,9 +267,12 @@ async function runJob(jobId: string): Promise<void> {
 		job.completedAt = new Date();
 		active.delete(jobId);
 		removePending(jobId);
+		if (job.uniqueKey) {
+			const u = recentUnique.get(job.uniqueKey);
+			if (u?.jobId === job.id && u.expiresAt === Infinity) recentUnique.delete(job.uniqueKey);
+		}
 		await persistJob(job);
 		wakeDrain();
-		pruneJobs();
 		pruneJobs();
 		await def.completed?.({ data: job.data, result, job });
 	} catch (error) {
@@ -291,8 +294,13 @@ async function runJob(jobId: string): Promise<void> {
 		job.failedAt = new Date();
 		job.error = error instanceof Error ? error.message : String(error);
 		removePending(jobId);
+		if (job.uniqueKey) {
+			const u = recentUnique.get(job.uniqueKey);
+			if (u?.jobId === job.id) recentUnique.delete(job.uniqueKey);
+		}
 		await persistJob(job);
 		wakeDrain();
+		pruneJobs();
 		const finalError =
 			error instanceof JobTimeoutError
 				? error
