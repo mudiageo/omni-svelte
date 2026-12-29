@@ -1,14 +1,25 @@
 import { defineJob } from '../queue/index.js';
+import {
+	sendViaResend,
+	sendViaSendGrid,
+	sendViaPostmark,
+	sendViaSmtp,
+	sendViaSes,
+	recipients
+} from './drivers.js';
+import type { MailProviderConfig } from './drivers.js';
 
 /**
  * Omni Mail - zero-config functional mail API.
  * Default driver: console (safe for dev; no external deps).
  */
 
-export interface MailConfig {
+export interface MailConfig extends MailProviderConfig {
 	provider?: 'console' | 'log' | 'smtp' | 'resend' | 'sendgrid' | 'postmark' | 'ses';
 	from?: string;
 	replyTo?: string;
+	/** Optional custom transport; overrides `provider`. */
+	driver?: (message: MailMessage) => Promise<void> | void;
 }
 
 export interface MailAttachment {
@@ -78,11 +89,6 @@ export function defineMailable<TInput = void>(def: Mailable<TInput>): MailableBu
 	return builder;
 }
 
-function normalizeRecipients(value?: string | string[]): string[] {
-	if (!value) return [];
-	return Array.isArray(value) ? value : [value];
-}
-
 function applyDefaults(message: MailMessage): MailMessage {
 	return {
 		...message,
@@ -96,56 +102,43 @@ async function deliver(message: MailMessage): Promise<void> {
 	sentMessages.push(msg);
 	const provider = mailConfig.provider ?? 'console';
 
-	if (provider === 'console' || provider === 'log') {
-		const to = normalizeRecipients(msg.to).join(', ');
-		console.log(
-			`[omni:mail] to=${to} subject="${msg.subject}"${msg.text ? `\n${msg.text}` : ''}${msg.html ? `\n${msg.html}` : ''}`
-		);
+	if (mailConfig.driver) {
+		await mailConfig.driver(msg);
 		return;
 	}
 
-	// Basic provider adapters (optional deps / fetch)
-	if (provider === 'resend') {
-		const key = (mailConfig as any).apiKey ?? (globalThis as any).process?.env?.RESEND_API_KEY;
-		if (!key) throw new Error('[omni:mail] resend provider requires apiKey or RESEND_API_KEY');
-		const res = await fetch('https://api.resend.com/emails', {
-			method: 'POST',
-			headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-			body: JSON.stringify({
-				from: msg.from,
-				to: normalizeRecipients(msg.to),
-				subject: msg.subject,
-				html: msg.html,
-				text: msg.text,
-				reply_to: msg.replyTo,
-				cc: msg.cc,
-				bcc: msg.bcc
-			})
-		});
-		if (!res.ok) throw new Error(`[omni:mail] resend failed: ${res.status} ${await res.text()}`);
-		return;
+	switch (provider) {
+		case 'console':
+		case 'log': {
+			const to = recipients(msg.to).join(', ');
+			console.log(
+				`[omni:mail] to=${to} subject="${msg.subject}"${
+					msg.text
+						? `
+${msg.text}`
+						: ''
+				}${
+					msg.html
+						? `
+${msg.html}`
+						: ''
+				}`
+			);
+			return;
+		}
+		case 'resend':
+			return sendViaResend(msg, mailConfig);
+		case 'sendgrid':
+			return sendViaSendGrid(msg, mailConfig);
+		case 'postmark':
+			return sendViaPostmark(msg, mailConfig);
+		case 'smtp':
+			return sendViaSmtp(msg, mailConfig);
+		case 'ses':
+			return sendViaSes(msg, mailConfig);
+		default:
+			throw new Error(`[omni:mail] unknown provider '${provider}'`);
 	}
-	if (provider === 'smtp') {
-		const smtp = (mailConfig as any).smtp;
-		if (!smtp?.host) throw new Error('[omni:mail] smtp provider requires smtp config');
-		const nodemailer: any = await import(/* @vite-ignore */ 'nodemailer').catch(() => null);
-		if (!nodemailer) throw new Error('[omni:mail] smtp provider requires nodemailer');
-		const transporter = nodemailer.createTransport(smtp);
-		await transporter.sendMail({
-			from: msg.from,
-			to: msg.to,
-			subject: msg.subject,
-			html: msg.html,
-			text: msg.text,
-			cc: msg.cc,
-			bcc: msg.bcc,
-			replyTo: msg.replyTo
-		});
-		return;
-	}
-	console.warn(
-		`[omni:mail] provider '${provider}' is not fully configured; message captured in memory.`
-	);
 }
 
 let mailJob: ReturnType<typeof defineJob<{ message: MailMessage }, void>> | null = null;
@@ -248,7 +241,7 @@ export async function sendTemplate(options: {
 	let html = options.template;
 	if (options.data) {
 		for (const [key, value] of Object.entries(options.data)) {
-			html = html.replace(new RegExp(`{{\s*${key}\s*}}`, 'g'), String(value ?? ''));
+			html = html.replace(new RegExp(`{{s*${key}s*}}`, 'g'), String(value ?? ''));
 		}
 	}
 	await send({ to: options.to, subject: options.subject, html });

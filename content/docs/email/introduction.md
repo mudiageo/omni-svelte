@@ -9,9 +9,9 @@ order: 1
 
 OmniSvelte mail provides a simple sending API that works with zero config.
 
-- **Zero config** — console provider by default (safe in dev/tests).
-- **Functional** — define mailables as plain builders, no classes.
-- **Queue-ready** — `later()` sends through the queue.
+- **Zero config** â€” console provider by default (safe in dev/tests).
+- **Functional** â€” define mailables as plain builders, no classes.
+- **Queue-ready** â€” `later()` sends through the queue.
 
 ## Quick start
 
@@ -19,9 +19,9 @@ OmniSvelte mail provides a simple sending API that works with zero config.
 import { send } from 'omni-svelte/mail';
 
 await send({
-  to: 'user@example.com',
-  subject: 'Welcome',
-  html: '<h1>Hello</h1>'
+	to: 'user@example.com',
+	subject: 'Welcome',
+	html: '<h1>Hello</h1>'
 });
 ```
 
@@ -31,10 +31,10 @@ await send({
 import { mail } from 'omni-svelte/mail';
 
 await mail()
-  .to('user@example.com')
-  .subject('Hello')
-  .text('Hi there')
-  .send({ to: 'user@example.com', subject: 'Hello', text: 'Hi there' });
+	.to('user@example.com')
+	.subject('Hello')
+	.text('Hi there')
+	.send({ to: 'user@example.com', subject: 'Hello', text: 'Hi there' });
 ```
 
 ## Next

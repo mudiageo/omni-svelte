@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vite-plus/test';
 import {
 	configureMail,
 	mail,
@@ -46,5 +46,74 @@ describe('mail', () => {
 		await sendResetPasswordEmail({ email: 'user@example.com' }, 'https://example.com/reset');
 		expect(getSentMessages()[0].to).toBe('user@example.com');
 		expect(getSentMessages()[0].subject).toContain('Reset');
+	});
+});
+
+describe('mail providers', () => {
+	beforeEach(() => {
+		__resetMailForTests();
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+		delete (globalThis as any).fetch;
+	});
+
+	it('posts to Resend, SendGrid, and Postmark with provider-specific payloads', async () => {
+		const fetchMock = vi.fn(async () => ({ ok: true, status: 200, text: async () => '' }));
+		(globalThis as any).fetch = fetchMock;
+
+		configureMail({ provider: 'resend', from: 'App <hi@example.com>', apiKey: 're_test' });
+		await send({ to: 'a@example.com', subject: 'Resend', text: 'Hello' });
+		expect(fetchMock).toHaveBeenLastCalledWith(
+			'https://api.resend.com/emails',
+			expect.objectContaining({
+				method: 'POST',
+				headers: expect.objectContaining({ Authorization: 'Bearer re_test' })
+			})
+		);
+		expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+			from: 'App <hi@example.com>',
+			to: ['a@example.com'],
+			text: 'Hello'
+		});
+
+		configureMail({ provider: 'sendgrid', from: 'hi@example.com', apiKey: 'sg_test' });
+		await send({ to: 'a@example.com', subject: 'SendGrid', html: '<p>Hi</p>' });
+		expect(fetchMock.mock.calls[1][0]).toBe('https://api.sendgrid.com/v3/mail/send');
+		expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+			personalizations: [{ to: [{ email: 'a@example.com' }] }],
+			from: { email: 'hi@example.com' },
+			content: [{ type: 'text/html', value: '<p>Hi</p>' }]
+		});
+
+		configureMail({ provider: 'postmark', from: 'hi@example.com', apiKey: 'pm_test' });
+		await send({ to: 'a@example.com', subject: 'Postmark', text: 'Hello' });
+		expect(fetchMock.mock.calls[2][0]).toBe('https://api.postmarkapp.com/email');
+		expect(fetchMock.mock.calls[2][1].headers['X-Postmark-Server-Token']).toBe('pm_test');
+		expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({
+			From: 'hi@example.com',
+			To: 'a@example.com',
+			TextBody: 'Hello'
+		});
+	});
+
+	it('throws descriptive errors when provider credentials or optional deps are missing', async () => {
+		configureMail({ provider: 'resend' });
+		await expect(send({ to: 'a@example.com', subject: 'x' })).rejects.toThrow(/RESEND_API_KEY/);
+
+		configureMail({ provider: 'smtp', smtp: { host: 'localhost', port: 587 } });
+		await expect(send({ to: 'a@example.com', subject: 'x' })).rejects.toThrow(/nodemailer/);
+
+		configureMail({ provider: 'ses' });
+		await expect(send({ to: 'a@example.com', subject: 'x' })).rejects.toThrow(/AWS_REGION/);
+	});
+
+	it('supports a custom mail driver', async () => {
+		const custom = vi.fn();
+		configureMail({ provider: 'console', driver: custom });
+		await send({ to: 'a@example.com', subject: 'Custom', text: 'Hi' });
+		expect(custom).toHaveBeenCalledTimes(1);
+		expect(custom.mock.calls[0][0].subject).toBe('Custom');
 	});
 });

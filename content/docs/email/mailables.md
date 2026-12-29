@@ -13,13 +13,13 @@ Mailables are reusable message builders.
 import { defineMailable, mail } from 'omni-svelte/mail';
 
 export const welcomeEmail = defineMailable<{ name: string; email: string }>({
-  name: 'welcome-email',
-  build: ({ name, email }) => ({
-    to: email,
-    subject: `Welcome, ${name}!`,
-    html: `<h1>Welcome ${name}</h1>`,
-    text: `Welcome ${name}`
-  })
+	name: 'welcome-email',
+	build: ({ name, email }) => ({
+		to: email,
+		subject: `Welcome, ${name}!`,
+		html: `<h1>Welcome ${name}</h1>`,
+		text: `Welcome ${name}`
+	})
 });
 
 await mail().send(welcomeEmail({ name: 'Mudia', email: 'm@example.com' }));
