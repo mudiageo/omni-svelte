@@ -1,120 +1,88 @@
 ---
 title: Installation
-description: Add omni-svelte to a new or existing SvelteKit project using the CLI or manually.
+description: Create a new omni-svelte app or add it to an existing SvelteKit project using the CLI or manually.
 ---
 
 # Installation
 
 ## Prerequisites
 
-- Node.js ≥ 22
-- pnpm, npm, yarn, or bun
-- A SvelteKit project (for existing projects) or none at all (for new projects)
+- Node.js >= 22
+- Any package manager (`pnpm` recommended, or `npm`, `yarn`, `bun`)
+- No existing SvelteKit project required
 
 ---
 
-## New project
-
-The fastest way to scaffold a brand-new OmniSvelte app:
+## Recommended: New project via CLI
 
 ```bash
-npx omni init my-app
+pnpx omni-svelte init my-app
 cd my-app
+pnpm dev
 ```
 
-This runs `sv create` under the hood (with TypeScript and Tailwind), installs `omni-svelte`, and wires up the Vite plugin automatically.
+This creates a SvelteKit project with TypeScript and Tailwind, installs `omni-svelte`, and configures `vite.config.ts` automatically.
 
 ---
 
 ## Add to an existing SvelteKit project
 
-Run `omni migrate` from the root of your project:
-
 ```bash
-npx omni migrate sveltekit
-```
-
-This installs `omni-svelte` and patches `vite.config.ts` to include the `omniSvelte()` plugin automatically.
-
----
-
-## Configure omni-svelte
-
-Add an `omni` key to your `vite.config.ts`:
-
-```js
-// vite.config.ts
-import adapter from '@sveltejs/adapter-auto';
-import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
-
-const config = {
-	preprocess: vitePreprocess(),
-	kit: { adapter: adapter() },
-	omni: {
-		database: {
-			enabled: true,
-			connection: { url: process.env.DATABASE_URL }
-		},
-		auth: {
-			enabled: true,
-			secret: process.env.BETTER_AUTH_SECRET
-		}
-	}
-};
-
-export default config;
+pnpx omni-svelte migrate sveltekit
 ```
 
 ---
 
-## Set environment variables
-
-Create a `.env` file at your project root:
-
-```bash
-DATABASE_URL=postgres://user:password@localhost:5432/mydb
-BETTER_AUTH_SECRET=your-secret-here
-BETTER_AUTH_URL=http://localhost:5173
-```
-
----
-
-## Start the dev server
-
-```bash
-pnpm dev
-# or: omni serve
-```
-
-omni-svelte generates your hooks, schema, and auth config on first start.
-
----
-
-## Manual installation (optional)
-
-If you prefer not to use the CLI, you can install and configure everything by hand.
+## Manual installation
 
 **1. Install the package**
 
 ```bash
 pnpm add omni-svelte
-# or: npm install omni-svelte
 ```
 
-**2. Add the Vite plugin**
+**2. Configure `vite.config.ts`**
 
-Open `vite.config.ts` and add the `omni` plugin:
+Pass omni-svelte options directly at the top level of `omniSvelte(...)`, and SvelteKit options under `kit`:
 
 ```ts
 // vite.config.ts
+import adapter from '@sveltejs/adapter-auto';
+import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { omniSvelte } from 'omni-svelte/vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-	plugins: [omniSvelte()]
+	plugins: [
+		omniSvelte({
+			preprocess: vitePreprocess(),
+			kit: { adapter: adapter() },
+			database: {
+				enabled: true,
+				connection: { url: process.env.DATABASE_URL }
+			},
+			auth: {
+				enabled: true,
+				secret: process.env.BETTER_AUTH_SECRET
+			}
+		})
+	]
 });
 ```
 
 > `omniSvelte()` includes `sveltekit()` internally — no need to add it separately.
 
-**3. Continue from the [Configure omni-svelte](#configure-omni-svelte) step above.**
+**3. Set environment variables (optional for local SQLite)**
+
+```env
+# Optional — omit to use zero-config local SQLite (file:./.omni/local.db via @libsql/client)
+# DATABASE_URL=postgres://user:password@localhost:5432/mydb
+BETTER_AUTH_SECRET=your-secret-here
+BETTER_AUTH_URL=http://localhost:5173
+```
+
+**4. Start the dev server**
+
+```bash
+pnpm dev
+```

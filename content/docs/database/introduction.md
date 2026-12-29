@@ -41,7 +41,7 @@ import { defineSchema, field } from 'omni-svelte/schema';
 
 export default defineSchema('posts', {
 	id: field.serial().primaryKey(),
-	title: field.text().notNull(),
+	title: field.string().notNull(),
 	published: field.boolean().default(false),
 	createdAt: field.timestamp().defaultNow()
 });

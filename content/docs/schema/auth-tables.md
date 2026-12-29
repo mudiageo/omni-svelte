@@ -21,7 +21,7 @@ import { defineSchema, field, relation, auth } from 'omni-svelte/schema';
 export const postSchema = defineSchema('posts', {
 	id: field.serial().primaryKey(),
 	title: field.string(255).required(),
-	content: field.text().required(),
+	content: field.string().required(),
 
 	// Foreign key pointing to Better Auth user.id
 	authorId: field.reference(() => auth.user).required(),
@@ -138,7 +138,7 @@ export const profileSchema = defineSchema('profiles', {
 		.reference(() => auth.user)
 		.required()
 		.unique(),
-	bio: field.text().optional(),
+	bio: field.string().optional(),
 	avatarUrl: field.string(500).optional(),
 	preferences: field.json().default('{}'),
 
@@ -175,7 +175,7 @@ export default defineConfig({
 				user: {
 					additionalFields: {
 						role: field.string().default('user'),
-						bio: field.text().optional(),
+						bio: field.string().optional(),
 						newsletter: field.boolean().default(false)
 					}
 				}
@@ -200,7 +200,7 @@ Because auth tables are managed by Better Auth rather than an Omni `defineSchema
 ```ts
 export const commentSchema = defineSchema('comments', {
 	id: field.serial().primaryKey(),
-	body: field.text().required(),
+	body: field.string().required(),
 	authorId: field.reference(() => auth.user).required(),
 
 	author: relation.belongsTo(() => auth.user, {

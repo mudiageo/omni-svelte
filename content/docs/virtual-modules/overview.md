@@ -61,7 +61,8 @@ declare module '$validation' {
 	export * from '#lib/db/validation/index';
 }
 declare module '$db' {
-	export const db: PostgresJsDatabase;
+	// Matches your resolved dialect: LibSQLDatabase (default), PostgresJsDatabase, or MySql2Database
+	export const db: LibSQLDatabase;
 }
 ```
 
