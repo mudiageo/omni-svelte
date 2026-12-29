@@ -6,7 +6,9 @@ import {
 	markRead,
 	markAllRead,
 	__resetNotificationsForTests,
-	getNotificationsSchemaSQL
+	getNotificationsSchemaSQL,
+	createInMemoryPreferenceStore,
+	getNotificationPreferencesSchemaSQL
 } from '../../notifications/index.js';
 import { __resetQueueForTests, drainQueue, configureQueue } from '../../queue/index.js';
 import { __resetMailForTests, getSentMessages, configureMail } from '../../mail/index.js';
@@ -229,6 +231,44 @@ describe('notifications (schema helpers)', () => {
 		expect(stmts[0]).toContain('notifiable_id');
 		expect(stmts[1]).toContain('alerts_notifiable_idx');
 		expect(getNotificationsSchemaSQL({ dialect: 'mysql' })[0]).toContain(
+			'VARCHAR(191) PRIMARY KEY'
+		);
+	});
+});
+
+describe('notifications (preferences)', () => {
+	it('applies stored per-user preferences before delivery', async () => {
+		const { configureNotifications } = await import('../../notifications/index.js');
+		const sms = vi.fn();
+		configureNotifications({
+			channels: {
+				sms: async (m) => sms(m)
+			},
+			preferences: createInMemoryPreferenceStore({
+				u1: { disabled: ['sms'] },
+				u2: { channels: { alert: ['sms'] } }
+			})
+		});
+
+		const alert = defineNotification<{ msg: string }, { id: string; phone: string }>({
+			name: 'alert',
+			via: () => ['database', 'sms'],
+			database: ({ data }) => ({ title: data.msg }),
+			sms: ({ user, data }) => ({ to: user.phone, text: data.msg })
+		});
+
+		await notify({ id: 'u1', phone: '+1' }, alert({ msg: 'A' }));
+		expect(sms).not.toHaveBeenCalled(); // disabled by preference
+
+		await notify({ id: 'u2', phone: '+2' }, alert({ msg: 'B' }));
+		expect(sms).toHaveBeenCalledTimes(1);
+	});
+
+	it('returns SQL for notification preference storage', () => {
+		const stmts = getNotificationPreferencesSchemaSQL({ dialect: 'postgres', table: 'prefs' });
+		expect(stmts[0]).toContain('CREATE TABLE IF NOT EXISTS prefs');
+		expect(stmts[0]).toContain('preferences');
+		expect(getNotificationPreferencesSchemaSQL({ dialect: 'mysql' })[0]).toContain(
 			'VARCHAR(191) PRIMARY KEY'
 		);
 	});

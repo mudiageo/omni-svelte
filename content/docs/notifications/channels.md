@@ -46,6 +46,24 @@ for (const stmt of getNotificationsSchemaSQL({ dialect: 'postgres' })) {
 Channel failures are isolated: a failing channel logs a warning and does not prevent other
 channels from delivering.
 
+## User preferences
+
+Persist or compute per-user channel preferences. Preferences run before `routes`:
+
+```ts
+import { configureNotifications, createInMemoryPreferenceStore } from 'omni-svelte/notifications';
+
+configureNotifications({
+	preferences: createInMemoryPreferenceStore({
+		'user-1': { disabled: ['sms'] },
+		'user-2': { channels: { 'order-shipped': ['mail'] } }
+	})
+});
+```
+
+For database-backed preferences, use `DatabaseNotificationPreferenceStore` and
+`getNotificationPreferencesSchemaSQL()`.
+
 ## Custom channel adapters
 
 ```ts

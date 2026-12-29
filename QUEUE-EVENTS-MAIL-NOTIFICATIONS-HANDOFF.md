@@ -60,15 +60,14 @@ Do not commit case-collision noise: `apps/docs/src/lib/components/docs/{Callout,
 
 ## Left to implement
 
-1. **Schema/migration integration for `omni_notifications` and `omni_queue_jobs`** — optional Drizzle schema export or migration helper so users can pre-create tables in production databases (runtime auto-create remains).
-2. **Real third-party channel adapters** — concrete SMS (Twilio/vonage), push (FCM/APNs), and Slack/Webhook auth/signing helpers via `configureNotifications({ channels })`, plus persisted per-user preferences.
-3. **CI confirmation** — GitHub Actions `Lint, Build & Test (22.x/24.x)` on all four PRs after final push.
+1. **Real third-party channel adapters** — concrete SMS (Twilio/Vonage), push (FCM/APNs), and Slack/Webhook auth/signing helpers via `configureNotifications({ channels })` (adapter hooks exist; provider-specific helpers can be added).
+2. **Optional Drizzle schema exports** — SQL DDL helpers now exist (`getQueueSchemaSQL`, `getNotificationsSchemaSQL`, `getNotificationPreferencesSchemaSQL`); Drizzle table builders/migration objects can be added if needed.
 
 ## Validation notes
 
-- Targeted tests passed in worktree after final push: 41 tests across queue (21), events (5), mail (7), notifications (8).
+- Targeted tests pass in worktree: queue (23), events (5), mail (7), notifications (11).
 - `vp check` clean on touched source/docs (committed blobs are LF; local Windows checkout uses CRLF).
-- Full CI not run locally in worktree.
+- GitHub Actions Lint/Build/Test 22.x+24.x green on #173/#176/#177/#179 as of the previous push (pkg-pr-new on #177 had an immutable-preview duplicate-commit conflict only). CI not re-waited after the latest schema/preferences commits.
 
 ## Design constraints
 

@@ -2,10 +2,24 @@ import { defineJob, getJob } from '../queue/index.js';
 import { send as sendMail } from '../mail/index.js';
 import { NotificationDatabaseStore } from './database-store.js';
 import type { NotificationDatabaseAdapter } from './database-store.js';
+import type { NotificationPreference, NotificationPreferenceStore } from './preferences.js';
 
 export { getNotificationsSchemaSQL, NOTIFICATIONS_TABLE } from './schema.js';
 export type { NotificationSchemaDialect, NotificationSchemaOptions } from './schema.js';
 export type { NotificationDatabaseAdapter } from './database-store.js';
+export {
+	getNotificationPreferencesSchemaSQL,
+	NOTIFICATION_PREFERENCES_TABLE,
+	DatabaseNotificationPreferenceStore,
+	createInMemoryPreferenceStore
+} from './preferences.js';
+export type {
+	NotificationPreference,
+	NotificationPreferenceStore,
+	NotificationPreferenceDialect,
+	NotificationPreferencesSchemaOptions,
+	NotificationPreferenceDatabaseAdapter
+} from './preferences.js';
 
 /**
  * Omni Notifications - functional, zero-config.
@@ -89,12 +103,15 @@ export interface NotificationConfig {
 	database?: NotificationDatabaseAdapter;
 	table?: string;
 	channels?: NotificationChannelAdapters;
+	/** Per-user notification preferences (disable channels / per-notification overrides). */
+	preferences?: NotificationPreferenceStore;
 	/** Override channel routing per user/notification; return [] to suppress delivery. */
 	routes?: (ctx: {
 		user: any;
 		name: string;
 		data: any;
 		via: NotificationChannel[];
+		preference?: NotificationPreference | null;
 	}) => NotificationChannel[] | Promise<NotificationChannel[]>;
 	/** Total delivery attempts when a channel fails (default 1 = no retries). */
 	attempts?: number;
@@ -180,12 +197,23 @@ async function deliverNotification<TInput, TUser>(
 	let baseVia = (def.via ? def.via(user, input) : ['database']).filter(
 		Boolean
 	) as NotificationChannel[];
+	const pref = notificationConfig.preferences
+		? await notificationConfig.preferences.get(getNotifiableId(user))
+		: null;
+	if (pref?.channels?.[def.name]) {
+		baseVia = pref.channels[def.name].filter(Boolean) as NotificationChannel[];
+	}
+	if (pref?.disabled?.length) {
+		const disabled = new Set(pref.disabled);
+		baseVia = baseVia.filter((c) => !disabled.has(c));
+	}
 	if (notificationConfig.routes) {
 		baseVia = (await notificationConfig.routes({
 			user,
 			name: def.name,
 			data: input,
-			via: baseVia
+			via: baseVia,
+			preference: pref
 		})) as NotificationChannel[];
 	}
 	const via = baseVia.filter((c) => !opts.skipChannels?.has(c));
