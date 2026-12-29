@@ -347,6 +347,11 @@ async function deliverNotification<TInput, TUser>(
 	const failed = baseVia.filter((c) => !succeeded.has(c));
 	if (failed.length && opts.throwOnFailure) {
 		deliveredChannels.set(notificationId, succeeded);
+		// cap memory
+		if (deliveredChannels.size > 2000) {
+			const first = deliveredChannels.keys().next().value;
+			if (first) deliveredChannels.delete(first);
+		}
 		throw new NotificationDeliveryError(failed);
 	}
 	deliveredChannels.delete(notificationId);

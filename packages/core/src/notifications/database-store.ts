@@ -83,21 +83,33 @@ export class NotificationDatabaseStore {
 	) {
 		await this.init();
 		const filter = opts.unreadOnly ? ' AND read_at IS NULL' : '';
-		const res = await this.db.execute(
-			`SELECT * FROM ${this.table} WHERE notifiable_id=${esc(notifiableId)}${filter} ORDER BY created_at DESC`
-		);
-		const all = asRows(res).map(toRecord);
-		const total = all.length;
 		const page = opts.page ?? 1;
 		const perPage = opts.perPage ?? 20;
-		const data =
-			opts.page || opts.perPage
-				? all.slice((page - 1) * perPage, (page - 1) * perPage + perPage)
-				: all;
+		const offset = (page - 1) * perPage;
+		const countRes = asRows(
+			await this.db.execute(
+				`SELECT COUNT(*) as count FROM ${this.table} WHERE notifiable_id=${esc(notifiableId)}${filter}`
+			)
+		)[0];
+		const unreadRes = asRows(
+			await this.db.execute(
+				`SELECT COUNT(*) as count FROM ${this.table} WHERE notifiable_id=${esc(notifiableId)} AND read_at IS NULL`
+			)
+		)[0];
+		const total = Number(
+			countRes?.count ?? countRes?.['count(*)'] ?? Object.values(countRes ?? { c: 0 })[0] ?? 0
+		);
+		const unreadCount = Number(
+			unreadRes?.count ?? unreadRes?.['count(*)'] ?? Object.values(unreadRes ?? { c: 0 })[0] ?? 0
+		);
+		const res = await this.db.execute(
+			`SELECT * FROM ${this.table} WHERE notifiable_id=${esc(notifiableId)}${filter} ORDER BY created_at DESC LIMIT ${perPage} OFFSET ${offset}`
+		);
+		const data = asRows(res).map(toRecord);
 		return {
 			data,
 			total,
-			unreadCount: all.filter((n) => !n.readAt).length,
+			unreadCount,
 			page,
 			perPage,
 			lastPage: Math.max(1, Math.ceil(total / perPage))
