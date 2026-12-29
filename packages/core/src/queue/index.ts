@@ -401,10 +401,42 @@ export function getQueueStatus(): {
 }
 
 /** Test helper: clear in-memory queue state. */
+async function loadDueJobsFromDb(queues?: string[], limit = 20): Promise<void> {
+	if (config.driver !== 'database' || !(config as any).database) return;
+	const db = await getDbDriver();
+	if (!db?.listDue) return;
+	const due = await db.listDue({ queues, limit });
+	for (const row of due) {
+		if (jobs.has(row.id)) continue;
+		// Hydrate minimal record; handler must be registered in this process.
+		const def = handlers.get(row.name);
+		if (!def) continue; // only claim jobs we can handle
+		const rec: JobRecord<any> = {
+			...row,
+			status: 'pending',
+			attempts: Number(row.attempts ?? 0),
+			maxAttempts: Number(row.maxAttempts ?? def?.attempts ?? 1),
+			priority: Number(row.priority ?? 0),
+			backoffMs:
+				typeof (def as any)?.backoff === 'number'
+					? (def as any).backoff
+					: (def as any)?.backoff?.delay
+						? 0
+						: 0,
+			backoffType: ((def as any)?.backoff?.type ?? 'fixed') as 'fixed' | 'exponential',
+			createdAt: row.createdAt ? new Date(row.createdAt) : new Date(),
+			availableAt: row.availableAt ? new Date(row.availableAt) : new Date()
+		};
+		jobs.set(rec.id, rec);
+		if (!pending.includes(rec.id)) pending.push(rec.id);
+	}
+}
+
 export async function processPendingJobsOnce({
 	queues,
 	concurrency = 1
 }: { queues?: string[]; concurrency?: number } = {}) {
+	await loadDueJobsFromDb(queues, concurrency * 10);
 	let ran = 0;
 	for (const id of [...pending]) {
 		if (ran >= concurrency) break;

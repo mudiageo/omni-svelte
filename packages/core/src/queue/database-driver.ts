@@ -9,6 +9,44 @@ function esc(v: unknown): string {
 	return `'${String(v).replace(/'/g, "''")}'`;
 }
 
+function asRows(res: any): any[] {
+	if (Array.isArray(res)) return res;
+	return res?.rows ?? res?.results ?? [];
+}
+
+function rowToJob(row: any): JobRecord<any> | null {
+	if (!row) return null;
+	// support object rows or positional rows
+	const get = (k: string, i: number) => row[k] ?? row[i];
+	const id = get('id', 0);
+	if (!id) return null;
+	const dataRaw = get('data', 2);
+	let data: any = dataRaw;
+	try {
+		data = typeof dataRaw === 'string' ? JSON.parse(dataRaw) : dataRaw;
+	} catch {
+		/* keep raw */
+	}
+	return {
+		id: String(id),
+		name: String(get('name', 1)),
+		data,
+		queue: String(get('queue', 3) ?? 'default'),
+		status: (get('status', 4) ?? 'pending') as JobRecord['status'],
+		attempts: Number(get('attempts', 5) ?? 0),
+		maxAttempts: Number(get('max_attempts', 6) ?? 1),
+		priority: Number(get('priority', 7) ?? 0),
+		availableAt: new Date(get('available_at', 8) ?? Date.now()),
+		createdAt: new Date(get('created_at', 9) ?? Date.now()),
+		processedAt: get('processed_at', 10) ? new Date(get('processed_at', 10)) : undefined,
+		completedAt: get('completed_at', 11) ? new Date(get('completed_at', 11)) : undefined,
+		failedAt: get('failed_at', 12) ? new Date(get('failed_at', 12)) : undefined,
+		error: get('error', 13) ?? undefined,
+		backoffMs: 0,
+		backoffType: 'fixed'
+	};
+}
+
 export class DatabaseQueueDriver {
 	constructor(
 		private db: DatabaseQueueAdapter,
@@ -42,24 +80,42 @@ export class DatabaseQueueDriver {
 		);
 	}
 
-	async claimNext(queues?: string[]) {
+	async listDue(opts: { queues?: string[]; limit?: number } = {}): Promise<JobRecord<any>[]> {
 		await this.init();
-		const q = queues?.length
-			? ` AND queue IN (${queues.map((x) => `'${x.replace(/'/g, "''")}'`).join(',')})`
+		const q = opts.queues?.length
+			? ` AND queue IN (${opts.queues.map((x) => `'${x.replace(/'/g, "''")}'`).join(',')})`
 			: '';
 		const now = new Date().toISOString();
-		// Simple portable claim: select then mark processing. Durable enough for single-worker;
-		// true atomic multi-worker claiming needs dialect-specific RETURNING/transactions.
-		const res: any = await this.db.execute(
-			`SELECT * FROM ${this.table} WHERE status='pending' AND available_at <= '${now}'${q} ORDER BY priority DESC, created_at ASC LIMIT 1`
+		const limit = Math.max(1, opts.limit ?? 20);
+		const res = await this.db.execute(
+			`SELECT * FROM ${this.table} WHERE status='pending' AND available_at <= '${now}'${q} ORDER BY priority DESC, created_at ASC LIMIT ${limit}`
 		);
-		const rows = Array.isArray(res) ? res : (res?.rows ?? res?.results ?? []);
-		const row = rows[0];
-		if (!row) return null;
-		const id = row.id ?? row[0];
+		return asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[];
+	}
+
+	async claimNext(queues?: string[]) {
+		const due = await this.listDue({ queues, limit: 1 });
+		const job = due[0];
+		if (!job) return null;
+		const now = new Date().toISOString();
 		await this.db.execute(
-			`UPDATE ${this.table} SET status='processing', attempts=attempts+1, processed_at='${now}' WHERE id='${String(id).replace(/'/g, "''")}' AND status='pending'`
+			`UPDATE ${this.table} SET status='processing', attempts=attempts+1, processed_at='${now}' WHERE id='${String(job.id).replace(/'/g, "''")}' AND status='pending'`
 		);
-		return row;
+		return job;
+	}
+
+	async markCompleted(id: string) {
+		const now = new Date().toISOString();
+		await this.db.execute(
+			`UPDATE ${this.table} SET status='completed', completed_at='${now}' WHERE id=${esc(id)}`
+		);
+	}
+
+	async recoverStuck(opts: { staleMs?: number } = {}) {
+		const staleMs = opts.staleMs ?? 10 * 60 * 1000;
+		const cutoff = new Date(Date.now() - staleMs).toISOString();
+		await this.db.execute(
+			`UPDATE ${this.table} SET status='pending' WHERE status='processing' AND processed_at <= '${cutoff}'`
+		);
 	}
 }
