@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, vi } from 'vite-plus/test';
-import { z } from 'zod';
 import {
 	defineEvent,
 	defineListener,
@@ -7,7 +6,6 @@ import {
 	on,
 	once,
 	emit,
-	off,
 	listenerCount,
 	__resetEventsForTests
 } from '../../events/index.js';
@@ -91,5 +89,24 @@ describe('events', () => {
 		await drainQueue();
 		expect(seen).toEqual(['q@example.com']);
 		vi.useRealTimers();
+	});
+
+	it('treats attempts/backoff/timeout as queued listener options', async () => {
+		const evt = defineEvent<{ n: number }>('user.retry');
+		let attempts = 0;
+		const listener = defineListener({
+			name: 'retry-capture',
+			event: evt,
+			attempts: 2,
+			handle: async () => {
+				attempts++;
+				if (attempts < 2) throw new Error('fail once');
+			}
+		});
+
+		registerListeners([listener]);
+		await emit(evt, { n: 1 });
+		await drainQueue();
+		expect(attempts).toBe(2);
 	});
 });

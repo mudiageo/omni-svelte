@@ -147,22 +147,27 @@ export function once<T = any>(
 	};
 }
 
+type EventPayload<E> = E extends EventDef<infer P> ? P : E extends string ? any : never;
+
 /** Emit an event. Supports typed event defs and string names. */
-export async function emit<T = any>(event: EventDef<T> | string, payload?: T): Promise<void> {
+export async function emit<E extends EventDef<any> | string>(
+	event: E,
+	...args: EventPayload<E> extends void ? [] : [payload: EventPayload<E>]
+): Promise<void> {
+	const payload = (args as any)[0] as EventPayload<E>;
 	const name = eventName(event);
 	const eventListeners = listeners.get(name);
 	if (!eventListeners || eventListeners.size === 0) return;
 
-	const toRemove: ListenerEntry[] = [];
-	for (const entry of eventListeners) {
+	for (const entry of [...eventListeners]) {
+		if (entry.once) eventListeners.delete(entry);
 		try {
 			await entry.handler(payload);
 		} catch (error) {
 			console.error(`[omni] event handler error for '${name}':`, error);
 		}
-		if (entry.once) toRemove.push(entry);
 	}
-	for (const entry of toRemove) eventListeners.delete(entry);
+	if (eventListeners.size === 0) listeners.delete(name);
 }
 
 /** Remove all listeners for an event (or all events) */
