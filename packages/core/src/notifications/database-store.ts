@@ -1,0 +1,116 @@
+import type { NotificationChannel, NotificationRecord } from './index.js';
+
+export interface NotificationDatabaseAdapter {
+	execute(sql: string): Promise<any>;
+}
+
+function esc(v: unknown): string {
+	if (v == null) return 'NULL';
+	return `'${String(v).replace(/'/g, "''")}'`;
+}
+
+function asRows(res: any): any[] {
+	if (Array.isArray(res)) return res;
+	return res?.rows ?? res?.results ?? [];
+}
+
+function toRecord(row: any): NotificationRecord {
+	const get = (k: string) => row[k];
+	let channels: NotificationChannel[] = ['database'];
+	try {
+		channels = JSON.parse(get('channels'));
+	} catch {
+		/* use default */
+	}
+	let metadata: Record<string, any> | undefined;
+	if (get('metadata')) {
+		try {
+			metadata = JSON.parse(get('metadata'));
+		} catch {
+			/* ignore invalid metadata */
+		}
+	}
+	return {
+		id: String(get('id')),
+		type: String(get('type') ?? 'notification'),
+		notifiableId: String(get('notifiable_id')),
+		channels,
+		title: get('title') ?? undefined,
+		body: get('body') ?? undefined,
+		actionUrl: get('action_url') ?? undefined,
+		metadata,
+		readAt: get('read_at') ? new Date(get('read_at')) : undefined,
+		createdAt: new Date(get('created_at') ?? Date.now())
+	};
+}
+
+/** SQL-backed notification store for adapters exposing `execute(sql)`. */
+export class NotificationDatabaseStore {
+	constructor(
+		private db: NotificationDatabaseAdapter,
+		private table = 'omni_notifications'
+	) {}
+
+	async init() {
+		await this.db.execute(`CREATE TABLE IF NOT EXISTS ${this.table} (
+			id TEXT PRIMARY KEY,
+			type TEXT NOT NULL,
+			notifiable_id TEXT NOT NULL,
+			channels TEXT NOT NULL,
+			title TEXT,
+			body TEXT,
+			action_url TEXT,
+			metadata TEXT,
+			read_at TEXT,
+			created_at TEXT NOT NULL
+		)`);
+	}
+
+	async save(record: NotificationRecord) {
+		await this.init();
+		await this.db.execute(
+			`INSERT INTO ${this.table} (id,type,notifiable_id,channels,title,body,action_url,metadata,read_at,created_at) VALUES (${esc(record.id)},${esc(record.type)},${esc(record.notifiableId)},${esc(JSON.stringify(record.channels))},${esc(record.title)},${esc(record.body)},${esc(record.actionUrl)},${esc(record.metadata ? JSON.stringify(record.metadata) : null)},${record.readAt ? esc(record.readAt.toISOString()) : 'NULL'},${esc(record.createdAt.toISOString())}) ON CONFLICT(id) DO UPDATE SET type=excluded.type,notifiable_id=excluded.notifiable_id,channels=excluded.channels,title=excluded.title,body=excluded.body,action_url=excluded.action_url,metadata=excluded.metadata,read_at=excluded.read_at,created_at=excluded.created_at`
+		);
+	}
+
+	async list(
+		notifiableId: string,
+		opts: { unreadOnly?: boolean; page?: number; perPage?: number } = {}
+	) {
+		await this.init();
+		const filter = opts.unreadOnly ? ' AND read_at IS NULL' : '';
+		const res = await this.db.execute(
+			`SELECT * FROM ${this.table} WHERE notifiable_id=${esc(notifiableId)}${filter} ORDER BY created_at DESC`
+		);
+		const all = asRows(res).map(toRecord);
+		const total = all.length;
+		const page = opts.page ?? 1;
+		const perPage = opts.perPage ?? 20;
+		const data =
+			opts.page || opts.perPage
+				? all.slice((page - 1) * perPage, (page - 1) * perPage + perPage)
+				: all;
+		return {
+			data,
+			total,
+			unreadCount: all.filter((n) => !n.readAt).length,
+			page,
+			perPage,
+			lastPage: Math.max(1, Math.ceil(total / perPage))
+		};
+	}
+
+	async markRead(id: string) {
+		await this.init();
+		await this.db.execute(
+			`UPDATE ${this.table} SET read_at=${esc(new Date().toISOString())} WHERE id=${esc(id)} AND read_at IS NULL`
+		);
+	}
+
+	async markAllRead(notifiableId: string) {
+		await this.init();
+		await this.db.execute(
+			`UPDATE ${this.table} SET read_at=${esc(new Date().toISOString())} WHERE notifiable_id=${esc(notifiableId)} AND read_at IS NULL`
+		);
+	}
+}

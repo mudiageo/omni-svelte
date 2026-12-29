@@ -1,5 +1,7 @@
 import { defineJob } from '../queue/index.js';
 import { send as sendMail } from '../mail/index.js';
+import { NotificationDatabaseStore } from './database-store.js';
+import type { NotificationDatabaseAdapter } from './database-store.js';
 
 /**
  * Omni Notifications - functional, zero-config.
@@ -62,17 +64,39 @@ export interface NotificationBuilder<TInput = void, TUser = any> {
 	def: NotificationDef<TInput, TUser>;
 }
 
-type NotificationStorage = 'memory' | 'database';
-let notificationConfig: { storage: NotificationStorage; database?: any } = { storage: 'memory' };
-type NotificationStorage = 'memory' | 'database';
-let notificationConfig: { storage: NotificationStorage; database?: any } = { storage: 'memory' };
-const store: NotificationRecord[] = [];
-export function configureNotifications(next: { storage?: NotificationStorage; database?: any }) {
-	notificationConfig = { ...notificationConfig, ...next };
+export interface NotificationChannelAdapters {
+	sms?: (message: { to: string; text: string }) => Promise<void> | void;
+	push?: (message: {
+		token?: string;
+		title: string;
+		body?: string;
+		data?: Record<string, any>;
+	}) => Promise<void> | void;
+	webhook?: (message: {
+		url: string;
+		payload?: any;
+		headers?: Record<string, string>;
+	}) => Promise<void> | void;
+	slack?: (message: { webhookUrl?: string; text: string }) => Promise<void> | void;
 }
 
-export function configureNotifications(next: { storage?: NotificationStorage; database?: any }) {
+export interface NotificationConfig {
+	storage?: 'memory' | 'database';
+	database?: NotificationDatabaseAdapter;
+	table?: string;
+	channels?: NotificationChannelAdapters;
+}
+
+let notificationConfig: NotificationConfig = { storage: 'memory' };
+let dbStore: NotificationDatabaseStore | null = null;
+const store: NotificationRecord[] = [];
+
+export function configureNotifications(next: NotificationConfig): void {
 	notificationConfig = { ...notificationConfig, ...next };
+	dbStore =
+		notificationConfig.storage === 'database' && notificationConfig.database
+			? new NotificationDatabaseStore(notificationConfig.database, notificationConfig.table)
+			: null;
 }
 
 function makeId() {
@@ -81,6 +105,10 @@ function makeId() {
 
 function getNotifiableId(user: any): string {
 	return String(user?.id ?? user?.notifiableId ?? user?.email ?? 'unknown');
+}
+
+function syncCache(record: NotificationRecord) {
+	store.unshift(record);
 }
 
 export function defineNotification<TInput = void, TUser = any>(
@@ -96,6 +124,14 @@ export function defineNotification<TInput = void, TUser = any>(
 	return builder;
 }
 
+async function isolate(channel: string, fn: () => Promise<void>): Promise<void> {
+	try {
+		await fn();
+	} catch (error) {
+		console.warn(`[omni:notification] ${channel} channel failed:`, error);
+	}
+}
+
 async function deliverNotification<TInput, TUser>(
 	def: NotificationDef<TInput, TUser>,
 	input: TInput,
@@ -105,6 +141,7 @@ async function deliverNotification<TInput, TUser>(
 		Boolean
 	) as NotificationChannel[];
 	let record: NotificationRecord | null = null;
+	const adapters = notificationConfig.channels ?? {};
 
 	if (via.includes('database')) {
 		const data = def.database
@@ -121,43 +158,70 @@ async function deliverNotification<TInput, TUser>(
 			metadata: data.metadata,
 			createdAt: new Date()
 		};
-		store.unshift(record);
+		if (dbStore) await dbStore.save(record);
+		syncCache(record);
 	}
 
+	const tasks: Array<Promise<void>> = [];
 	if (via.includes('mail') && def.mail) {
-		const msg = await def.mail({ data: input, user });
-		const to = msg.to ?? (user as any)?.email;
-		if (to) await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
+		tasks.push(
+			isolate('mail', async () => {
+				const msg = await def.mail!({ data: input, user });
+				const to = msg.to ?? (user as any)?.email;
+				if (to) await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
+			})
+		);
 	}
 	if (via.includes('sms') && def.sms) {
-		const msg = await def.sms({ data: input, user });
-		console.log(`[omni:sms] to=${msg.to ?? (user as any)?.phone ?? 'unknown'} ${msg.text}`);
+		tasks.push(
+			isolate('sms', async () => {
+				const msg = await def.sms!({ data: input, user });
+				const to = msg.to ?? (user as any)?.phone ?? 'unknown';
+				if (adapters.sms) await adapters.sms({ to, text: msg.text });
+				else console.log(`[omni:sms] to=${to} ${msg.text}`);
+			})
+		);
 	}
 	if (via.includes('push') && def.push) {
-		const msg = await def.push({ data: input, user });
-		console.log(`[omni:push] ${msg.title}${msg.body ? ` - ${msg.body}` : ''}`);
+		tasks.push(
+			isolate('push', async () => {
+				const msg = await def.push!({ data: input, user });
+				if (adapters.push) await adapters.push(msg);
+				else console.log(`[omni:push] ${msg.title}${msg.body ? ` - ${msg.body}` : ''}`);
+			})
+		);
 	}
 	if (via.includes('slack') && def.slack) {
-		const msg = await def.slack({ data: input, user });
-		if (msg.webhookUrl) {
-			await fetch(msg.webhookUrl, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ text: msg.text })
-			}).catch((e) => console.warn('[omni:slack] failed', e));
-		} else {
-			console.log(`[omni:slack] ${msg.text}`);
-		}
+		tasks.push(
+			isolate('slack', async () => {
+				const msg = await def.slack!({ data: input, user });
+				if (adapters.slack) await adapters.slack(msg);
+				else if (msg.webhookUrl) {
+					await fetch(msg.webhookUrl, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({ text: msg.text })
+					});
+				} else console.log(`[omni:slack] ${msg.text}`);
+			})
+		);
 	}
 	if (via.includes('webhook') && def.webhook) {
-		const msg = await def.webhook({ data: input, user });
-		await fetch(msg.url, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json', ...(msg.headers ?? {}) },
-			body: JSON.stringify(msg.payload ?? {})
-		}).catch((e) => console.warn('[omni:webhook] failed', e));
+		tasks.push(
+			isolate('webhook', async () => {
+				const msg = await def.webhook!({ data: input, user });
+				if (adapters.webhook) await adapters.webhook(msg);
+				else {
+					await fetch(msg.url, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json', ...(msg.headers ?? {}) },
+						body: JSON.stringify(msg.payload ?? {})
+					});
+				}
+			})
+		);
 	}
-
+	await Promise.all(tasks);
 	return record;
 }
 
@@ -191,25 +255,31 @@ notify.later = async <TUser>(
 };
 
 export function notificationsFor(userId: string) {
-	const items = () => store.filter((n) => n.notifiableId === String(userId));
+	const id = String(userId);
+	const items = () => store.filter((n) => n.notifiableId === id);
 	return {
 		async get() {
+			if (dbStore) return (await dbStore.list(id, {})).data;
 			return items();
 		},
 		unread() {
 			return {
 				async get() {
+					if (dbStore) return (await dbStore.list(id, { unreadOnly: true, perPage: 1000 })).data;
 					return items().filter((n) => !n.readAt);
 				},
 				async count() {
+					if (dbStore) return (await dbStore.list(id, { unreadOnly: true })).total;
 					return items().filter((n) => !n.readAt).length;
 				}
 			};
 		},
 		async unreadCount() {
+			if (dbStore) return (await dbStore.list(id, { unreadOnly: true })).total;
 			return items().filter((n) => !n.readAt).length;
 		},
 		async paginate({ page = 1, perPage = 20 } = {}) {
+			if (dbStore) return dbStore.list(id, { page, perPage });
 			const all = items();
 			const total = all.length;
 			const start = (page - 1) * perPage;
@@ -231,12 +301,25 @@ export const notifications = {
 };
 
 export async function markRead(notificationId: string): Promise<void> {
+	if (dbStore) {
+		await dbStore.markRead(notificationId);
+		const idx = store.findIndex((n) => n.id === notificationId);
+		if (idx >= 0) store[idx] = { ...store[idx], readAt: new Date() };
+		return;
+	}
 	const n = store.find((x) => x.id === notificationId);
 	if (n && !n.readAt) n.readAt = new Date();
 }
 
 export async function markAllRead(userId: string): Promise<void> {
-	for (const n of store) if (n.notifiableId === String(userId) && !n.readAt) n.readAt = new Date();
+	const id = String(userId);
+	if (dbStore) {
+		await dbStore.markAllRead(id);
+		const now = new Date();
+		for (const n of store) if (n.notifiableId === id && !n.readAt) n.readAt = now;
+		return;
+	}
+	for (const n of store) if (n.notifiableId === id && !n.readAt) n.readAt = new Date();
 }
 
 export function getNotificationStore(): readonly NotificationRecord[] {
@@ -246,4 +329,6 @@ export function getNotificationStore(): readonly NotificationRecord[] {
 export function __resetNotificationsForTests(): void {
 	store.length = 0;
 	laterJob = null;
+	notificationConfig = { storage: 'memory' };
+	dbStore = null;
 }

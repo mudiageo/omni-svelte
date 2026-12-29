@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vite-plus/test';
 import {
 	defineNotification,
 	notify,
@@ -40,7 +40,7 @@ describe('notifications', () => {
 	});
 
 	it('routes mail channel', async () => {
-		const welcome = defineNotification<{}, { id: string; email: string }>({
+		const welcome = defineNotification<Record<string, never>, { id: string; email: string }>({
 			name: 'welcome',
 			via: () => ['mail'],
 			mail: ({ user }) => ({ to: user.email, subject: 'Welcome', text: 'Hi' })
@@ -52,7 +52,7 @@ describe('notifications', () => {
 	});
 
 	it('queues later()', async () => {
-		const n = defineNotification<{}, { id: string }>({
+		const n = defineNotification<Record<string, never>, { id: string }>({
 			name: 'later',
 			database: () => ({ title: 'Later' })
 		});
@@ -61,5 +61,87 @@ describe('notifications', () => {
 		await new Promise((r) => setTimeout(r, 20));
 		await drainQueue();
 		expect((await notifications.for('u3').get()).length).toBe(1);
+	});
+});
+
+describe('notifications (database storage & channels)', () => {
+	beforeEach(() => {
+		__resetNotificationsForTests();
+		__resetQueueForTests();
+		__resetMailForTests();
+		configureQueue({ driver: 'memory' });
+		configureMail({ provider: 'console', from: 'noreply@example.com' });
+	});
+
+	afterEach(() => __resetNotificationsForTests());
+
+	it('persists and queries notifications via SQL database adapter', async () => {
+		const { DatabaseSync } = await import('node:sqlite');
+		const { configureNotifications } = await import('../../notifications/index.js');
+		const sqlite = new DatabaseSync(':memory:');
+		configureNotifications({
+			storage: 'database',
+			database: {
+				async execute(sql: string) {
+					if (/^(SELECT|UPDATE .* RETURNING)/i.test(sql.trim())) return sqlite.prepare(sql).all();
+					sqlite.exec(sql);
+					return [];
+				}
+			}
+		});
+		const alert = defineNotification<{ msg: string }, { id: string }>({
+			name: 'alert',
+			database: ({ data }) => ({ title: data.msg, metadata: { source: 'test' } })
+		});
+		await notify({ id: 'u1' }, alert({ msg: 'First' }));
+		await notify({ id: 'u1' }, alert({ msg: 'Second' }));
+
+		const page = await notifications.for('u1').paginate({ page: 1, perPage: 1 });
+		expect(page.total).toBe(2);
+		expect(page.data).toHaveLength(1);
+		expect(page.lastPage).toBe(2);
+		expect(page.unreadCount).toBe(2);
+
+		const rows = sqlite.prepare('SELECT * FROM omni_notifications').all() as any[];
+		expect(rows).toHaveLength(2);
+		expect(JSON.parse(rows[0].metadata)).toEqual({ source: 'test' });
+
+		await markRead(page.data[0].id);
+		expect(await notifications.for('u1').unreadCount()).toBe(1);
+		await markAllRead('u1');
+		expect(await notifications.for('u1').unreadCount()).toBe(0);
+		expect(
+			(
+				sqlite
+					.prepare('SELECT read_at FROM omni_notifications WHERE read_at IS NULL')
+					.all() as any[]
+			).length
+		).toBe(0);
+		sqlite.close();
+	});
+
+	it('isolates channel errors and supports channel adapters', async () => {
+		const { configureNotifications } = await import('../../notifications/index.js');
+		const sms = vi.fn();
+		configureNotifications({
+			storage: 'memory',
+			channels: {
+				sms,
+				webhook: async () => {
+					throw new Error('webhook down');
+				}
+			}
+		});
+		const alert = defineNotification<Record<string, never>, { id: string; phone: string }>({
+			name: 'alert',
+			via: () => ['sms', 'webhook'],
+			sms: ({ user }) => ({ to: user.phone, text: 'Hi' }),
+			webhook: () => ({ url: 'https://example.test/hook' })
+		});
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await expect(notify({ id: 'u1', phone: '+123' }, alert({}))).resolves.toBeNull();
+		expect(sms).toHaveBeenCalledWith({ to: '+123', text: 'Hi' });
+		expect(warn).toHaveBeenCalled();
+		warn.mockRestore();
 	});
 });
