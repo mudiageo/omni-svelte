@@ -9,10 +9,10 @@ order: 1
 
 OmniSvelte jobs give you a small, typed API for background work.
 
-- **Zero config by default** — the in-memory driver works out of the box in development/tests.
-- **Typed payloads** — provide a schema (Zod/Standard Schema-like `parse`) and `data` is inferred.
-- **Simple API** — define a job once, dispatch it anywhere.
-- **Capable when needed** — retries, backoff, delays, timeouts, priority, and dedupe.
+- **Zero config by default** â€” the in-memory driver works out of the box in development/tests.
+- **Typed payloads** â€” provide a schema (Zod/Standard Schema-like `parse`) and `data` is inferred.
+- **Simple API** â€” define a job once, dispatch it anywhere.
+- **Capable when needed** â€” retries, backoff, delays, timeouts, priority, and dedupe.
 
 ## Quick start
 
@@ -22,17 +22,17 @@ import { defineJob } from 'omni-svelte/queue';
 import { z } from 'zod';
 
 export const sendWelcomeEmail = defineJob({
-  name: 'send-welcome-email',
-  queue: 'emails',
-  schema: z.object({
-    userId: z.string(),
-    email: z.email(),
-    name: z.string()
-  }),
-  async handle({ data }) {
-    // send the email
-    console.log('Welcome', data.email);
-  }
+	name: 'send-welcome-email',
+	queue: 'emails',
+	schema: z.object({
+		userId: z.string(),
+		email: z.email(),
+		name: z.string()
+	}),
+	async handle({ data }) {
+		// send the email
+		console.log('Welcome', data.email);
+	}
 });
 ```
 
@@ -42,9 +42,9 @@ Dispatch it:
 import { sendWelcomeEmail } from '$lib/jobs/send-welcome-email';
 
 await sendWelcomeEmail.dispatch({
-  userId: user.id,
-  email: user.email,
-  name: user.name
+	userId: user.id,
+	email: user.email,
+	name: user.name
 });
 ```
 
