@@ -22,7 +22,7 @@ import { defineEvent, on, emit } from 'omni-svelte/events';
 export const userRegistered = defineEvent<{ userId: string; email: string }>('user.registered');
 
 on(userRegistered, async ({ userId }) => {
-  console.log('registered', userId);
+	console.log('registered', userId);
 });
 
 await emit(userRegistered, { userId: 'u1', email: 'a@example.com' });
