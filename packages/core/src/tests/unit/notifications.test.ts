@@ -145,3 +145,77 @@ describe('notifications (database storage & channels)', () => {
 		warn.mockRestore();
 	});
 });
+
+describe('notifications (routing & retries)', () => {
+	beforeEach(() => {
+		__resetNotificationsForTests();
+		__resetQueueForTests();
+		__resetMailForTests();
+		configureQueue({ driver: 'memory' });
+		configureMail({ provider: 'console', from: 'noreply@example.com' });
+	});
+
+	afterEach(() => {
+		__resetNotificationsForTests();
+		vi.restoreAllMocks();
+	});
+
+	it('supports per-user routing preferences', async () => {
+		const { configureNotifications } = await import('../../notifications/index.js');
+		const sms = vi.fn();
+		configureNotifications({
+			channels: { sms },
+			routes: ({ user }) => (user.phone ? ['sms'] : [])
+		});
+		const alert = defineNotification<{ msg: string }, { id: string; phone?: string }>({
+			name: 'alert',
+			via: () => ['database', 'sms'],
+			database: ({ data }) => ({ title: data.msg }),
+			sms: ({ data }) => ({ to: '', text: data.msg })
+		});
+		expect(await notify({ id: 'u1' }, alert({ msg: 'A' }))).toBeNull();
+		const rec = await notify({ id: 'u2', phone: '+1' }, alert({ msg: 'B' }));
+		expect(rec).toBeNull();
+		expect(sms).toHaveBeenCalledTimes(1);
+	});
+
+	it('retries failed channels via queue without duplicating delivered channels', async () => {
+		const { configureNotifications } = await import('../../notifications/index.js');
+		let attempts = 0;
+		configureNotifications({
+			attempts: 3,
+			backoff: 5,
+			channels: {
+				sms: async () => {
+					attempts++;
+					if (attempts < 2) throw new Error('temporary outage');
+				}
+			}
+		});
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const alert = defineNotification<{ msg: string }, { id: string; phone: string }>({
+			name: 'alert',
+			via: () => ['database', 'sms'],
+			database: ({ data }) => ({ title: data.msg }),
+			sms: ({ user, data }) => ({ to: user.phone, text: data.msg })
+		});
+		const rec = await notify({ id: 'u1', phone: '+123' }, alert({ msg: 'Important' }));
+		expect(rec?.title).toBe('Important');
+		expect(attempts).toBe(2);
+		expect(await notifications.for('u1').get()).toHaveLength(1);
+		expect(warn).toHaveBeenCalledTimes(1);
+	});
+
+	it('delivers notify.later through the queue', async () => {
+		const { configureNotifications } = await import('../../notifications/index.js');
+		configureNotifications({});
+		const alert = defineNotification<{ msg: string }, { id: string }>({
+			name: 'alert',
+			database: ({ data }) => ({ title: data.msg })
+		});
+		await notify.later({ id: 'u1' }, alert({ msg: 'Later' }), { delay: 10 });
+		await new Promise((r) => setTimeout(r, 40));
+		await drainQueue();
+		expect((await notifications.for('u1').get()).map((n) => n.title)).toEqual(['Later']);
+	});
+});

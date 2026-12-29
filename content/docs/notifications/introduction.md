@@ -11,7 +11,7 @@ OmniSvelte notifications provide a simple, functional API for delivering message
 
 - **Zero config** — database (in-app) notifications are stored in memory by default.
 - **Functional** — define notifications as plain objects/builders.
-- **Multi-channel** — route to database and mail today; more channels later.
+- **Multi-channel** — route to database, mail, sms, push, slack, or webhook.
 - **Queue-ready** — `notify.later()` uses the queue.
 
 ## Quick start

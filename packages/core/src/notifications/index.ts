@@ -1,4 +1,4 @@
-import { defineJob } from '../queue/index.js';
+import { defineJob, getJob } from '../queue/index.js';
 import { send as sendMail } from '../mail/index.js';
 import { NotificationDatabaseStore } from './database-store.js';
 import type { NotificationDatabaseAdapter } from './database-store.js';
@@ -85,11 +85,36 @@ export interface NotificationConfig {
 	database?: NotificationDatabaseAdapter;
 	table?: string;
 	channels?: NotificationChannelAdapters;
+	/** Override channel routing per user/notification; return [] to suppress delivery. */
+	routes?: (ctx: {
+		user: any;
+		name: string;
+		data: any;
+		via: NotificationChannel[];
+	}) => NotificationChannel[] | Promise<NotificationChannel[]>;
+	/** Total delivery attempts when a channel fails (default 1 = no retries). */
+	attempts?: number;
+	/** Delay between delivery retries in ms or a duration string (default 1000ms). */
+	backoff?: number | string;
+	/** Queue name for retry/later delivery jobs. */
+	queue?: string;
+}
+
+export class NotificationDeliveryError extends Error {
+	constructor(
+		public readonly channels: NotificationChannel[],
+		message?: string
+	) {
+		super(message ?? `Notification delivery failed for channels: ${channels.join(', ')}`);
+		this.name = 'NotificationDeliveryError';
+	}
 }
 
 let notificationConfig: NotificationConfig = { storage: 'memory' };
 let dbStore: NotificationDatabaseStore | null = null;
 const store: NotificationRecord[] = [];
+const deliveredChannels = new Map<string, Set<NotificationChannel>>();
+const notificationDefs = new Map<string, NotificationDef<any, any>>();
 
 export function configureNotifications(next: NotificationConfig): void {
 	notificationConfig = { ...notificationConfig, ...next };
@@ -108,38 +133,60 @@ function getNotifiableId(user: any): string {
 }
 
 function syncCache(record: NotificationRecord) {
-	store.unshift(record);
+	const idx = store.findIndex((r) => r.id === record.id);
+	if (idx >= 0) store[idx] = record;
+	else store.unshift(record);
 }
 
 export function defineNotification<TInput = void, TUser = any>(
 	def: NotificationDef<TInput, TUser>
 ): NotificationBuilder<TInput, TUser> {
 	if (!def?.name) throw new Error('defineNotification: name is required');
+	notificationDefs.set(def.name, def);
 	const builder = ((input: TInput) => ({
 		__notification: true as const,
 		name: def.name,
+		input,
 		run: (user: TUser) => deliverNotification(def, input, user)
 	})) as NotificationBuilder<TInput, TUser>;
 	builder.def = def;
 	return builder;
 }
 
-async function isolate(channel: string, fn: () => Promise<void>): Promise<void> {
+async function isolate(channel: string, fn: () => Promise<void>): Promise<boolean> {
 	try {
 		await fn();
+		return true;
 	} catch (error) {
 		console.warn(`[omni:notification] ${channel} channel failed:`, error);
+		return false;
 	}
 }
 
 async function deliverNotification<TInput, TUser>(
 	def: NotificationDef<TInput, TUser>,
 	input: TInput,
-	user: TUser
+	user: TUser,
+	opts: {
+		notificationId?: string;
+		skipChannels?: Set<NotificationChannel>;
+		throwOnFailure?: boolean;
+	} = {}
 ): Promise<NotificationRecord | null> {
-	const via = (def.via ? def.via(user, input) : ['database']).filter(
+	let baseVia = (def.via ? def.via(user, input) : ['database']).filter(
 		Boolean
 	) as NotificationChannel[];
+	if (notificationConfig.routes) {
+		baseVia = (await notificationConfig.routes({
+			user,
+			name: def.name,
+			data: input,
+			via: baseVia
+		})) as NotificationChannel[];
+	}
+	const via = baseVia.filter((c) => !opts.skipChannels?.has(c));
+	const notificationId = opts.notificationId ?? makeId();
+	const succeeded = opts.skipChannels ? new Set(opts.skipChannels) : new Set<NotificationChannel>();
 	let record: NotificationRecord | null = null;
 	const adapters = notificationConfig.channels ?? {};
 
@@ -148,7 +195,7 @@ async function deliverNotification<TInput, TUser>(
 			? await def.database({ data: input, user })
 			: { title: def.name, type: def.name };
 		record = {
-			id: makeId(),
+			id: notificationId,
 			type: data.type ?? def.name,
 			notifiableId: getNotifiableId(user),
 			channels: via,
@@ -160,6 +207,7 @@ async function deliverNotification<TInput, TUser>(
 		};
 		if (dbStore) await dbStore.save(record);
 		syncCache(record);
+		succeeded.add('database');
 	}
 
 	const tasks: Array<Promise<void>> = [];
@@ -169,7 +217,8 @@ async function deliverNotification<TInput, TUser>(
 				const msg = await def.mail!({ data: input, user });
 				const to = msg.to ?? (user as any)?.email;
 				if (to) await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
-			})
+				return 'mail';
+			}).then((ok) => ok && succeeded.add('mail'))
 		);
 	}
 	if (via.includes('sms') && def.sms) {
@@ -179,7 +228,8 @@ async function deliverNotification<TInput, TUser>(
 				const to = msg.to ?? (user as any)?.phone ?? 'unknown';
 				if (adapters.sms) await adapters.sms({ to, text: msg.text });
 				else console.log(`[omni:sms] to=${to} ${msg.text}`);
-			})
+				return 'sms';
+			}).then((ok) => ok && succeeded.add('sms'))
 		);
 	}
 	if (via.includes('push') && def.push) {
@@ -188,7 +238,8 @@ async function deliverNotification<TInput, TUser>(
 				const msg = await def.push!({ data: input, user });
 				if (adapters.push) await adapters.push(msg);
 				else console.log(`[omni:push] ${msg.title}${msg.body ? ` - ${msg.body}` : ''}`);
-			})
+				return 'push';
+			}).then((ok) => ok && succeeded.add('push'))
 		);
 	}
 	if (via.includes('slack') && def.slack) {
@@ -203,7 +254,8 @@ async function deliverNotification<TInput, TUser>(
 						body: JSON.stringify({ text: msg.text })
 					});
 				} else console.log(`[omni:slack] ${msg.text}`);
-			})
+				return 'slack';
+			}).then((ok) => ok && succeeded.add('slack'))
 		);
 	}
 	if (via.includes('webhook') && def.webhook) {
@@ -218,32 +270,66 @@ async function deliverNotification<TInput, TUser>(
 						body: JSON.stringify(msg.payload ?? {})
 					});
 				}
-			})
+				return 'webhook';
+			}).then((ok) => ok && succeeded.add('webhook'))
 		);
 	}
 	await Promise.all(tasks);
+	deliveredChannels.set(notificationId, succeeded);
+	const failed = baseVia.filter((c) => !succeeded.has(c));
+	if (failed.length && opts.throwOnFailure) throw new NotificationDeliveryError(failed);
 	return record;
 }
 
-let laterJob: ReturnType<typeof defineJob<any, void>> | null = null;
-function getLaterJob() {
-	if (!laterJob) {
-		laterJob = defineJob({
-			name: '__notification_later__',
+interface DeliveryPayload {
+	name: string;
+	input: any;
+	user: any;
+	notificationId: string;
+}
+
+let deliveryJob: ReturnType<typeof defineJob<any, void>> | null = null;
+function getDeliveryJob() {
+	if (!deliveryJob) {
+		deliveryJob = defineJob({
+			name: '__notification_deliver__',
 			async handle({ data }) {
-				const payload = data as { notification: BuiltNotification<any>; user: any };
-				await payload.notification.run(payload.user);
+				const payload = data as DeliveryPayload;
+				const def = notificationDefs.get(payload.name);
+				if (!def) throw new Error(`No notification definition for '${payload.name}'`);
+				await deliverNotification(def, payload.input, payload.user, {
+					notificationId: payload.notificationId,
+					skipChannels: deliveredChannels.get(payload.notificationId),
+					throwOnFailure: true
+				});
 			}
 		});
 	}
-	return laterJob;
+	return deliveryJob;
 }
 
 export async function notify<TUser>(
 	user: TUser,
 	notification: BuiltNotification<TUser>
 ): Promise<NotificationRecord | null> {
-	return notification.run(user);
+	const attempts = notificationConfig.attempts ?? 1;
+	if (attempts <= 1) return notification.run(user);
+	const notificationId = makeId();
+	const job = await getDeliveryJob().dispatch(
+		{ name: notification.name, input: (notification as any).input, user, notificationId } as any,
+		{
+			attempts,
+			backoff: notificationConfig.backoff ?? 1000,
+			queue: notificationConfig.queue
+		}
+	);
+	// Wait for the queue to finish all delivery attempts (including retries).
+	for (let i = 0; i < 500; i++) {
+		const current = await getJob(job.id);
+		if (current && (current.status === 'completed' || current.status === 'failed')) break;
+		await new Promise((r) => setTimeout(r, 10));
+	}
+	return store.find((r) => r.id === notificationId) ?? null;
 }
 
 notify.later = async <TUser>(
@@ -251,7 +337,16 @@ notify.later = async <TUser>(
 	notification: BuiltNotification<TUser>,
 	options?: { delay?: string | number; queue?: string }
 ) => {
-	await getLaterJob().dispatch({ notification, user } as any, options);
+	const notificationId = makeId();
+	await getDeliveryJob().dispatch(
+		{ name: notification.name, input: (notification as any).input, user, notificationId } as any,
+		{
+			...options,
+			queue: options?.queue ?? notificationConfig.queue,
+			attempts: notificationConfig.attempts ?? 1,
+			backoff: notificationConfig.backoff
+		}
+	);
 };
 
 export function notificationsFor(userId: string) {
@@ -328,7 +423,8 @@ export function getNotificationStore(): readonly NotificationRecord[] {
 
 export function __resetNotificationsForTests(): void {
 	store.length = 0;
-	laterJob = null;
+	deliveredChannels.clear();
+	deliveryJob = null;
 	notificationConfig = { storage: 'memory' };
 	dbStore = null;
 }

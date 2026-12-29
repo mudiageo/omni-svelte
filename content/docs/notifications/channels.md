@@ -1,16 +1,17 @@
 ---
 title: Channels
-description: Route notifications to database and mail channels.
+description: Route notifications to database, mail, sms, push, slack, and webhook channels.
 section: Notifications
 order: 2
 ---
 
 # Channels
 
-Use `via()` to choose channels per user/data.
+Use `via()` to choose channels per user/data, or `configureNotifications({ routes })` to
+override routing globally (return `[]` to suppress a notification for a user).
 
 ```ts
-import { defineNotification } from 'omni-svelte/notifications';
+import { defineNotification, configureNotifications } from 'omni-svelte/notifications';
 
 const welcome = defineNotification<{}, { id: string; email: string }>({
 	name: 'welcome',
@@ -18,15 +19,42 @@ const welcome = defineNotification<{}, { id: string; email: string }>({
 	database: () => ({ title: 'Welcome!', body: 'Thanks for joining.' }),
 	mail: ({ user }) => ({ to: user.email, subject: 'Welcome', text: 'Thanks for joining.' })
 });
+
+configureNotifications({
+	routes: ({ user, via }) => (user.emailVerified ? via : ['database'])
+});
 ```
 
-## Available now
+## Available channels
 
-- `database` — in-memory feed (zero config)
+- `database` — in-memory feed by default, or persisted via `configureNotifications({ storage: 'database', database })`
 - `mail` — uses `omni-svelte/mail`
+- `sms`, `push` — console output by default, or custom adapters
+- `slack`, `webhook` — `fetch` POST by default, or custom adapters
+
+Channel failures are isolated: a failing channel logs a warning and does not prevent other
+channels from delivering.
+
+## Custom channel adapters
+
+```ts
+configureNotifications({
+	channels: {
+		sms: async ({ to, text }) => smsProvider.send(to, text),
+		push: async ({ token, title, body }) => pushProvider.send(token, title, body)
+	}
+});
+```
+
+## Retries
+
+Set `attempts` (and optional `backoff`, `queue`) to deliver failed channels through the queue.
+Succeeded channels are skipped on retry and the database record keeps a stable id:
+
+```ts
+configureNotifications({ attempts: 3, backoff: '2s' });
+```
 
 ## Planned
 
-- `sms`, `push`, `slack`, `webhook` drivers
-- durable database storage
-- user notification preferences
+- user notification preference storage
