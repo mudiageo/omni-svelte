@@ -90,6 +90,23 @@ export function defineMailable<TInput = void>(def: Mailable<TInput>): MailableBu
 	return builder;
 }
 
+function escapeHtml(value: string): string {
+	return value
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#39;');
+}
+
+function assertNoCrlf(name: string, value: string | undefined): void {
+	if (!value) return;
+	for (let i = 0; i < value.length; i++) {
+		const c = value.charCodeAt(i);
+		if (c === 10 || c === 13) throw new Error(`[omni:mail] invalid ${name}: CRLF not allowed`);
+	}
+}
+
 function applyDefaults(message: MailMessage): MailMessage {
 	return {
 		...message,
@@ -100,6 +117,9 @@ function applyDefaults(message: MailMessage): MailMessage {
 
 async function deliver(message: MailMessage): Promise<void> {
 	const msg = applyDefaults(message);
+	assertNoCrlf('subject', msg.subject);
+	assertNoCrlf('from', msg.from);
+	assertNoCrlf('replyTo', msg.replyTo);
 	const provider = mailConfig.provider ?? 'console';
 	const retain = provider === 'console' || provider === 'log';
 
@@ -214,10 +234,12 @@ export function mail() {
 			});
 		},
 		async later(
-			input: MailMessage | { __mailable: true; build: () => Promise<MailMessage> },
+			input: MailMessage | { __mailable: true; build: () => Promise<MailMessage>; name?: string },
 			options?: { delay?: string | number; queue?: string }
 		) {
 			const built = '__mailable' in input ? await input.build() : input;
+			const queue =
+				options?.queue ?? ('__mailable' in input && (input as any).name ? undefined : undefined);
 			const finalMsg: MailMessage = {
 				...built,
 				...(msg.from ? { from: msg.from } : {}),
@@ -260,7 +282,7 @@ export async function sendResetPasswordEmail(
 	await send({
 		to: user.email,
 		subject: 'Reset Your Password',
-		html: `<h1>Reset Your Password</h1><p>Click the link below to reset your password:</p><p><a href="${url}">${url}</a></p><p>If you didn't request this, you can safely ignore this email.</p>`,
+		html: `<h1>Reset Your Password</h1><p>Click the link below to reset your password:</p><p><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p><p>If you didn't request this, you can safely ignore this email.</p>`,
 		text: `Reset your password: ${url}`
 	});
 }
@@ -269,7 +291,7 @@ export async function sendVerificationEmail(user: any, url: string, _request?: a
 	await send({
 		to: user.email,
 		subject: 'Verify Your Email',
-		html: `<h1>Verify Your Email</h1><p>Click the link below to verify your email address:</p><p><a href="${url}">${url}</a></p>`,
+		html: `<h1>Verify Your Email</h1><p>Click the link below to verify your email address:</p><p><a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`,
 		text: `Verify your email: ${url}`
 	});
 }
