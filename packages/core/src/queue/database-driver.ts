@@ -206,6 +206,50 @@ export class DatabaseQueueDriver {
 		await this.save({ ...job, status: 'failed', failedAt: new Date(), error });
 	}
 
+	/** Atomically claim a cron slot for `windowMs`, preventing duplicate ticks across workers. */
+	async claimCronSlot(key: string, windowMs: number): Promise<boolean> {
+		await this.init();
+		await this.db.execute(
+			`CREATE TABLE IF NOT EXISTS omni_cron_runs (key TEXT PRIMARY KEY, ran_at TEXT NOT NULL)`
+		);
+		const now = new Date().toISOString();
+		const cutoff = new Date(Date.now() - windowMs).toISOString();
+		const countOf = (res: any) =>
+			typeof res === 'number' ? res : ((res as any)?.changes ?? (res as any)?.rowCount ?? 0);
+
+		try {
+			// Refresh a stale slot atomically.
+			const updated = asRows(
+				await this.db.execute(
+					`UPDATE omni_cron_runs SET ran_at=${esc(now)} WHERE key=${esc(key)} AND ran_at <= ${esc(cutoff)} RETURNING key`
+				)
+			);
+			if (updated.length) return true;
+			const inserted = asRows(
+				await this.db.execute(
+					`INSERT INTO omni_cron_runs (key, ran_at) VALUES (${esc(key)},${esc(now)}) ON CONFLICT(key) DO NOTHING RETURNING key`
+				)
+			);
+			return inserted.length > 0;
+		} catch {
+			// Fallback for engines without UPDATE/INSERT ... RETURNING support.
+			const affected = await this.db.execute(
+				`UPDATE omni_cron_runs SET ran_at=${esc(now)} WHERE key=${esc(key)} AND ran_at <= ${esc(cutoff)}`
+			);
+			if (countOf(affected) > 0) return true;
+			const existing = asRows(
+				await this.db.execute(`SELECT ran_at FROM omni_cron_runs WHERE key=${esc(key)}`)
+			)[0];
+			if (!existing) {
+				await this.db.execute(
+					`INSERT INTO omni_cron_runs (key, ran_at) VALUES (${esc(key)},${esc(now)}) ON CONFLICT(key) DO NOTHING`
+				);
+				return true;
+			}
+			return false;
+		}
+	}
+
 	async recoverStuck(opts: { staleMs?: number } = {}) {
 		const staleMs = opts.staleMs ?? 10 * 60 * 1000;
 		const cutoff = new Date(Date.now() - staleMs).toISOString();

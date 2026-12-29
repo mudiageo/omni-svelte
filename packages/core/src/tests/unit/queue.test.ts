@@ -466,7 +466,7 @@ describe('queue (worker)', () => {
 			driver: 'database',
 			database: {
 				execute: (sql: string) => {
-					if (/^(SELECT|UPDATE .* RETURNING)/i.test(sql.trim())) return sqlite.prepare(sql).all();
+					if (/^(SELECT|(UPDATE|INSERT) .* RETURNING)/i.test(sql.trim())) return sqlite.prepare(sql).all();
 					sqlite.exec(sql);
 					return [];
 				}
@@ -587,5 +587,39 @@ describe('queue (redis / BullMQ driver)', () => {
 	it('reports a clear error when bullmq is not installed', async () => {
 		configureQueue({ driver: 'redis', default: 'default', redis: {} });
 		await expect(dispatch('missing', {})).rejects.toThrow(/bullmq/);
+	});
+});
+
+describe('queue (persisted cron slots)', () => {
+	beforeEach(() => {
+		__resetQueueForTests();
+		configureQueue({ driver: 'memory', default: 'default' });
+		vi.useRealTimers();
+	});
+
+	afterEach(() => {
+		__resetQueueForTests();
+		vi.useRealTimers();
+	});
+
+	it('claims cron slots across workers sharing a database', async () => {
+		const { DatabaseSync } = await import('node:sqlite');
+		const { DatabaseQueueDriver } = await import('../../queue/database-driver.js');
+		const sqlite = new DatabaseSync(':memory:');
+		const execute = (sql: string) => {
+			if (/^(SELECT|(UPDATE|INSERT) .* RETURNING)/i.test(sql.trim())) return sqlite.prepare(sql).all();
+			sqlite.exec(sql);
+			return [];
+		};
+		const workerA = new DatabaseQueueDriver({ execute });
+		const workerB = new DatabaseQueueDriver({ execute });
+		const key = 'cron:tick:1000';
+		expect(await workerA.claimCronSlot(key, 60_000)).toBe(true);
+		expect(await workerB.claimCronSlot(key, 60_000)).toBe(false);
+
+		// Backdate the run so a new slot window can be claimed.
+		sqlite.prepare("UPDATE omni_cron_runs SET ran_at='2020-01-01T00:00:00.000Z'").run();
+		expect(await workerB.claimCronSlot(key, 60_000)).toBe(true);
+		sqlite.close();
 	});
 });

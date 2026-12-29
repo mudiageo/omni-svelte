@@ -387,10 +387,14 @@ export function registerCron(name: string, expr: string, input: any = {}, opts: 
 				opts.uniqueFor !== undefined
 					? toMs(opts.uniqueFor)
 					: Math.max(schedule.intervalMs ?? 60_000, 60_000);
-			void enqueue(name, input, {
-				uniqueKey: `cron:${name}:${slot}`,
-				uniqueFor: uniqueForMs
-			}).catch(console.error);
+			const uniqueKey = `cron:${name}:${slot}`;
+			void (async () => {
+				if (config.driver === 'database' && config.database) {
+					const db = await getDbDriver();
+					if (db?.claimCronSlot && !(await db.claimCronSlot(uniqueKey, uniqueForMs))) return;
+				}
+				await enqueue(name, input, { uniqueKey, uniqueFor: uniqueForMs });
+			})().catch(console.error);
 			tick();
 		}, delay);
 		cronTimers.add(timer);

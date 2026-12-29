@@ -72,6 +72,8 @@ process.on('SIGTERM', () => worker.stop());
 
 A periodic heartbeat calls `recoverStuckJobs()` (also exported from `omni-svelte/queue`) to reset jobs left in `processing` past `staleMs` back to `pending`.
 
+When using the database driver, cron ticks also persist their run slots in `omni_cron_runs` so multiple worker processes do not enqueue the same occurrence twice.
+
 ## Durations
 
 Duration values accept milliseconds (`5000`) or strings:
@@ -87,7 +89,7 @@ Examples: `'500ms'`, `'10s'`, `'5m'`, `'1h'`, `'1d'`.
 ## Coming next
 
 - Redis/BullMQ driver and multi-worker heartbeats
-- Persisted cron last-run timestamps across multiple workers
+- Additional cron expression formats and per-job timezone overrides in UI
 - Dev inspector/test fake helpers
 
 ### Redis / BullMQ driver
