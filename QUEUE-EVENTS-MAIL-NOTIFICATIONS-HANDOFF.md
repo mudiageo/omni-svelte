@@ -60,12 +60,12 @@ Do not commit case-collision noise: `apps/docs/src/lib/components/docs/{Callout,
 
 ## Left to implement
 
-1. **Real third-party channel adapters** — concrete SMS (Twilio/Vonage), push (FCM/APNs), and Slack/Webhook auth/signing helpers via `configureNotifications({ channels })` (adapter hooks exist; provider-specific helpers can be added).
-2. **Optional Drizzle schema exports** — SQL DDL helpers now exist (`getQueueSchemaSQL`, `getNotificationsSchemaSQL`, `getNotificationPreferencesSchemaSQL`); Drizzle table builders/migration objects can be added if needed.
+1. **Optional Drizzle schema exports** — SQL DDL helpers now exist (`getQueueSchemaSQL`, `getNotificationsSchemaSQL`, `getNotificationPreferencesSchemaSQL`); Drizzle table builders/migration objects can be added if needed.
+2. **Provider-specific extras** — APNs native provider (FCM HTTP v1 helper exists), richer Slack Block Kit helpers, and vendor-specific webhook signature formats beyond generic HMAC.
 
 ## Validation notes
 
-- Targeted tests pass in worktree: queue (23), events (5), mail (7), notifications (11).
+- Targeted tests pass in worktree: queue (23), events (5), mail (7), notifications (15).
 - `vp check` clean on touched source/docs (committed blobs are LF; local Windows checkout uses CRLF).
 - GitHub Actions Lint/Build/Test 22.x+24.x green on #173/#176/#177/#179 as of the previous push (pkg-pr-new on #177 had an immutable-preview duplicate-commit conflict only). CI not re-waited after the latest schema/preferences commits.
 

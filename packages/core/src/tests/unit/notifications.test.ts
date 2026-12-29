@@ -8,7 +8,12 @@ import {
 	__resetNotificationsForTests,
 	getNotificationsSchemaSQL,
 	createInMemoryPreferenceStore,
-	getNotificationPreferencesSchemaSQL
+	getNotificationPreferencesSchemaSQL,
+	twilioSms,
+	vonageSms,
+	slackWebhook,
+	signedWebhook,
+	fcmPush
 } from '../../notifications/index.js';
 import { __resetQueueForTests, drainQueue, configureQueue } from '../../queue/index.js';
 import { __resetMailForTests, getSentMessages, configureMail } from '../../mail/index.js';
@@ -271,5 +276,82 @@ describe('notifications (preferences)', () => {
 		expect(getNotificationPreferencesSchemaSQL({ dialect: 'mysql' })[0]).toContain(
 			'VARCHAR(191) PRIMARY KEY'
 		);
+	});
+});
+
+describe('notifications (channel adapters)', () => {
+	it('sends SMS via Twilio adapter', async () => {
+		const calls: any[] = [];
+		const send = twilioSms({
+			accountSid: 'AC1',
+			authToken: 'tok',
+			from: '+1000',
+			fetch: async (url: any, init: any) => {
+				calls.push({ url, init });
+				return new Response('{}', { status: 201 });
+			}
+		});
+		await send({ to: '+2000', text: 'hello' });
+		expect(calls[0].url).toContain('AC1/Messages.json');
+		expect(calls[0].init.headers.Authorization).toMatch(/^Basic /);
+		expect(String(calls[0].init.body)).toContain('To=%2B2000');
+	});
+
+	it('sends SMS via Vonage adapter and surfaces errors', async () => {
+		const send = vonageSms({
+			apiKey: 'k',
+			apiSecret: 's',
+			from: 'OMNI',
+			fetch: async () =>
+				new Response(JSON.stringify({ messages: [{ status: '0' }] }), { status: 200 })
+		});
+		await expect(send({ to: '123', text: 'hi' })).resolves.toBeUndefined();
+
+		const bad = vonageSms({
+			apiKey: 'k',
+			apiSecret: 's',
+			from: 'OMNI',
+			fetch: async () =>
+				new Response(JSON.stringify({ messages: [{ status: '2', 'error-text': 'bad' }] }), {
+					status: 200
+				})
+		});
+		await expect(bad({ to: '123', text: 'hi' })).rejects.toThrow(/Vonage error/);
+	});
+
+	it('posts slack webhook and signed webhook', async () => {
+		const slackCalls: any[] = [];
+		await slackWebhook({
+			url: 'https://hooks.slack.test/a',
+			fetch: async (u: any, i: any) => {
+				slackCalls.push({ u, i });
+				return new Response('ok');
+			}
+		})({ text: 'hi' });
+		expect(slackCalls[0].u).toBe('https://hooks.slack.test/a');
+
+		const wh: any[] = [];
+		await signedWebhook({
+			secret: 'sec',
+			fetch: async (u: any, i: any) => {
+				wh.push({ u, i });
+				return new Response('ok');
+			}
+		})({ url: 'https://example.test/hook', payload: { a: 1 } });
+		expect(wh[0].i.headers['x-omni-signature']).toMatch(/^[a-f0-9]{64}$/);
+	});
+
+	it('sends FCM push with access token', async () => {
+		const calls: any[] = [];
+		await fcmPush({
+			projectId: 'proj',
+			accessToken: async () => 'token-1',
+			fetch: async (url: any, init: any) => {
+				calls.push({ url, init });
+				return new Response('{}', { status: 200 });
+			}
+		})({ token: 'devtok', title: 'Hi', body: 'Body' });
+		expect(calls[0].url).toContain('/projects/proj/messages:send');
+		expect(calls[0].init.headers.Authorization).toBe('Bearer token-1');
 	});
 });

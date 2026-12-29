@@ -64,6 +64,31 @@ configureNotifications({
 For database-backed preferences, use `DatabaseNotificationPreferenceStore` and
 `getNotificationPreferencesSchemaSQL()`.
 
+## Built-in adapters
+
+No extra dependencies — pass them to `configureNotifications({ channels })`:
+
+```ts
+import {
+	configureNotifications,
+	twilioSms,
+	vonageSms,
+	slackWebhook,
+	signedWebhook,
+	fcmPush
+} from 'omni-svelte/notifications';
+
+configureNotifications({
+	channels: {
+		sms: twilioSms({ accountSid: 'AC...', authToken: '...', from: '+1555...' }),
+		// or: sms: vonageSms({ apiKey, apiSecret, from: 'Omni' })
+		slack: slackWebhook({ url: 'https://hooks.slack.com/...' }),
+		webhook: signedWebhook({ secret: process.env.WEBHOOK_SECRET! }),
+		push: fcmPush({ projectId: 'my-app', accessToken: () => getGoogleAccessToken() })
+	}
+});
+```
+
 ## Custom channel adapters
 
 ```ts

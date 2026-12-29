@@ -8,6 +8,23 @@ export { getNotificationsSchemaSQL, NOTIFICATIONS_TABLE } from './schema.js';
 export type { NotificationSchemaDialect, NotificationSchemaOptions } from './schema.js';
 export type { NotificationDatabaseAdapter } from './database-store.js';
 export {
+	twilioSms,
+	vonageSms,
+	slackWebhook,
+	signedWebhook,
+	pushAdapter,
+	fcmPush
+} from './channels.js';
+export type {
+	TwilioSmsConfig,
+	VonageSmsConfig,
+	SlackWebhookConfig,
+	SignedWebhookConfig,
+	WebPushConfig,
+	FcmPushConfig
+} from './channels.js';
+
+export {
 	getNotificationPreferencesSchemaSQL,
 	NOTIFICATION_PREFERENCES_TABLE,
 	DatabaseNotificationPreferenceStore,
