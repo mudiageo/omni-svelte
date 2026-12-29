@@ -117,3 +117,18 @@ describe('mail providers', () => {
 		expect(custom.mock.calls[0][0].subject).toBe('Custom');
 	});
 });
+
+describe('mail (template)', () => {
+	beforeEach(() => __resetMailForTests());
+	it('interpolates {{ key }} placeholders', async () => {
+		const { sendTemplate } = await import('../../mail/index.js');
+		await sendTemplate({
+			to: 'a@example.com',
+			subject: 'Hi',
+			template: '<p>Hello {{ name }} ({{name}})</p>',
+			data: { name: 'Ada' }
+		});
+		const [msg] = getSentMessages();
+		expect(msg.html).toContain('Hello Ada (Ada)');
+	});
+});

@@ -74,15 +74,20 @@ export async function sendViaSendGrid(
 	const content: Array<{ type: string; value: string }> = [];
 	if (message.text) content.push({ type: 'text/plain', value: message.text });
 	if (message.html) content.push({ type: 'text/html', value: message.html });
+	if (content.length === 0) content.push({ type: 'text/plain', value: '' });
 	await postJson(
 		config.endpoint ?? 'https://api.sendgrid.com/v3/mail/send',
 		{ Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
 		{
 			personalizations: [
 				{
-					to: recipients(message.to).map((email) => ({ email })),
-					...(message.cc ? { cc: recipients(message.cc).map((email) => ({ email })) } : {}),
-					...(message.bcc ? { bcc: recipients(message.bcc).map((email) => ({ email })) } : {})
+					to: recipients(message.to).map((email) => parseAddress(email) ?? { email }),
+					...(recipients(message.cc).length
+						? { cc: recipients(message.cc).map((email) => parseAddress(email) ?? { email }) }
+						: {}),
+					...(recipients(message.bcc).length
+						? { bcc: recipients(message.bcc).map((email) => parseAddress(email) ?? { email }) }
+						: {})
 				}
 			],
 			from: parseAddress(message.from),
@@ -112,8 +117,8 @@ export async function sendViaPostmark(
 			HtmlBody: message.html,
 			TextBody: message.text,
 			ReplyTo: message.replyTo,
-			Cc: message.cc ? recipients(message.cc).join(',') : undefined,
-			Bcc: message.bcc ? recipients(message.bcc).join(',') : undefined,
+			Cc: recipients(message.cc).length ? recipients(message.cc).join(',') : undefined,
+			Bcc: recipients(message.bcc).length ? recipients(message.bcc).join(',') : undefined,
 			Headers: message.headers
 				? Object.entries(message.headers).map(([Name, Value]) => ({ Name, Value }))
 				: undefined,

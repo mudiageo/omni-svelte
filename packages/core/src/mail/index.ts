@@ -8,6 +8,7 @@ import {
 	recipients
 } from './drivers.js';
 import type { MailProviderConfig } from './drivers.js';
+export type { SmtpConfig, SesConfig, MailProviderConfig } from './drivers.js';
 
 /**
  * Omni Mail - zero-config functional mail API.
@@ -99,12 +100,17 @@ function applyDefaults(message: MailMessage): MailMessage {
 
 async function deliver(message: MailMessage): Promise<void> {
 	const msg = applyDefaults(message);
-	sentMessages.push(msg);
 	const provider = mailConfig.provider ?? 'console';
+	const retain = provider === 'console' || provider === 'log';
 
 	if (mailConfig.driver) {
+		if (retain) sentMessages.push(msg);
 		await mailConfig.driver(msg);
 		return;
+	}
+
+	if (retain) {
+		sentMessages.push(msg);
 	}
 
 	switch (provider) {
@@ -240,9 +246,7 @@ export async function sendTemplate(options: {
 }): Promise<void> {
 	let html = options.template;
 	if (options.data) {
-		for (const [key, value] of Object.entries(options.data)) {
-			html = html.replace(new RegExp(`{{s*${key}s*}}`, 'g'), String(value ?? ''));
-		}
+		html = html.replace(/{{\s*([\w.-]+)\s*}}/g, (_, k) => String(options.data?.[k] ?? ''));
 	}
 	await send({ to: options.to, subject: options.subject, html });
 }
