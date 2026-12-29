@@ -21,11 +21,21 @@ export type {
 	QueueDatabaseAdapter
 } from './types.js';
 
-let config: Required<Pick<QueueConfig, 'default' | 'driver' | 'concurrency'>> = {
+let config: Required<Pick<QueueConfig, 'default' | 'driver' | 'concurrency'>> &
+	Pick<QueueConfig, 'database' | 'pollIntervalMs'> = {
 	default: 'default',
 	driver: 'memory',
 	concurrency: 1
 };
+let dbDriver: any = null;
+async function getDbDriver(): Promise<any> {
+	if (!dbDriver && config.database) {
+		const mod = await import('./database-driver.js');
+		dbDriver = new mod.DatabaseQueueDriver(config.database);
+		await dbDriver.init();
+	}
+	return dbDriver;
+}
 
 const handlers = new Map<string, JobDefinition<any, any>>();
 const jobs = new Map<string, JobRecord<any>>();
@@ -46,13 +56,6 @@ function wakeDrain() {
 function toMs(value: Duration | undefined, fallback = 0): number {
 	if (value === undefined) return fallback;
 	return parseDuration(value);
-}
-
-function backoffMs(backoff: JobDefinition['backoff'], attempt: number): number {
-	if (backoff === undefined) return Math.min(1000 * attempt, 30_000);
-	if (typeof backoff === 'number') return backoff;
-	const base = toMs(backoff.delay, 1000);
-	return backoff.type === 'exponential' ? base * Math.max(1, 2 ** (attempt - 1)) : base;
 }
 
 function normalizeBackoff(backoff: JobDefinition['backoff']): {
@@ -98,8 +101,11 @@ export function configureQueue(next: QueueConfig): void {
 	config = {
 		default: next.default ?? config.default,
 		driver: next.driver ?? config.driver,
-		concurrency: next.concurrency ?? config.concurrency
+		concurrency: next.concurrency ?? config.concurrency,
+		database: next.database ?? config.database,
+		pollIntervalMs: next.pollIntervalMs ?? config.pollIntervalMs
 	};
+	dbDriver = null;
 }
 
 export function getQueueConfig(): Readonly<typeof config> {
@@ -171,6 +177,7 @@ async function runJob(jobId: string): Promise<void> {
 	job.processedAt = new Date();
 	job.attempts += 1;
 	active.add(jobId);
+	await persistJob(job);
 
 	const controller = new AbortController();
 	let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -201,6 +208,7 @@ async function runJob(jobId: string): Promise<void> {
 		job.completedAt = new Date();
 		active.delete(jobId);
 		removePending(jobId);
+		await persistJob(job);
 		await def.completed?.({ data: job.data, result, job });
 	} catch (error) {
 		active.delete(jobId);
@@ -211,6 +219,7 @@ async function runJob(jobId: string): Promise<void> {
 					? job.backoffMs * Math.max(1, 2 ** (job.attempts - 1))
 					: job.backoffMs;
 			job.availableAt = new Date(Date.now() + delay);
+			await persistJob(job);
 			scheduleDrain();
 			return;
 		}
@@ -219,6 +228,7 @@ async function runJob(jobId: string): Promise<void> {
 		job.failedAt = new Date();
 		job.error = error instanceof Error ? error.message : String(error);
 		removePending(jobId);
+		await persistJob(job);
 		const finalError =
 			error instanceof JobTimeoutError
 				? error
@@ -230,6 +240,17 @@ async function runJob(jobId: string): Promise<void> {
 		}
 	} finally {
 		if (timeoutHandle) clearTimeout(timeoutHandle);
+	}
+}
+
+async function persistJob(job: JobRecord<any>): Promise<void> {
+	if (config.driver === 'database' && config.database) {
+		try {
+			const db = await getDbDriver();
+			if (db) await db.save(job);
+		} catch (e) {
+			console.warn('[omni] queue db persist failed:', e);
+		}
 	}
 }
 
@@ -400,43 +421,44 @@ export function getQueueStatus(): {
 	};
 }
 
-/** Test helper: clear in-memory queue state. */
-async function loadDueJobsFromDb(queues?: string[], limit = 20): Promise<void> {
-	if (config.driver !== 'database' || !(config as any).database) return;
+function hydrateDbJob(row: JobRecord<any>, def: JobDefinition<any, any>): JobRecord<any> {
+	const backoff = (def as any)?.backoff;
+	return {
+		...row,
+		status: 'pending', // DB is already claimed; runJob will transition to processing
+		maxAttempts: Number(row.maxAttempts ?? def?.attempts ?? 1),
+		priority: Number(row.priority ?? 0),
+		backoffMs:
+			row.backoffMs ??
+			(typeof backoff === 'number' ? backoff : backoff?.delay ? toMs(backoff.delay) : 0),
+		backoffType: (row.backoffType ?? backoff?.type ?? 'fixed') as 'fixed' | 'exponential',
+		timeoutMs: row.timeoutMs ?? (def?.timeout !== undefined ? toMs(def.timeout) : undefined),
+		createdAt: row.createdAt ? new Date(row.createdAt) : new Date(),
+		availableAt: row.availableAt ? new Date(row.availableAt) : new Date()
+	};
+}
+
+async function claimDueJobsFromDb(queues?: string[], limit = 20): Promise<JobRecord<any>[]> {
+	if (config.driver !== 'database' || !config.database) return [];
 	const db = await getDbDriver();
-	if (!db?.listDue) return;
-	const due = await db.listDue({ queues, limit });
-	for (const row of due) {
-		if (jobs.has(row.id)) continue;
-		// Hydrate minimal record; handler must be registered in this process.
+	if (!db?.claimDue) return [];
+	const claimed: JobRecord<any>[] = [];
+	for (const row of await db.claimDue({ queues, limit })) {
 		const def = handlers.get(row.name);
-		if (!def) continue; // only claim jobs we can handle
-		const rec: JobRecord<any> = {
-			...row,
-			status: 'pending',
-			attempts: Number(row.attempts ?? 0),
-			maxAttempts: Number(row.maxAttempts ?? def?.attempts ?? 1),
-			priority: Number(row.priority ?? 0),
-			backoffMs:
-				typeof (def as any)?.backoff === 'number'
-					? (def as any).backoff
-					: (def as any)?.backoff?.delay
-						? 0
-						: 0,
-			backoffType: ((def as any)?.backoff?.type ?? 'fixed') as 'fixed' | 'exponential',
-			createdAt: row.createdAt ? new Date(row.createdAt) : new Date(),
-			availableAt: row.availableAt ? new Date(row.availableAt) : new Date()
-		};
+		if (!def) continue;
+		const rec = hydrateDbJob(row, def);
+		// DB already incremented attempts; keep local attempts one behind so runJob's increment matches DB.
+		rec.attempts = Math.max(0, Number(row.attempts ?? 1) - 1);
 		jobs.set(rec.id, rec);
-		if (!pending.includes(rec.id)) pending.push(rec.id);
+		claimed.push(rec);
 	}
+	return claimed;
 }
 
 export async function processPendingJobsOnce({
 	queues,
 	concurrency = 1
 }: { queues?: string[]; concurrency?: number } = {}) {
-	await loadDueJobsFromDb(queues, concurrency * 10);
 	let ran = 0;
 	for (const id of [...pending]) {
 		if (ran >= concurrency) break;
@@ -446,6 +468,14 @@ export async function processPendingJobsOnce({
 		if (job.availableAt.getTime() > Date.now()) continue;
 		await runJob(id);
 		ran++;
+	}
+	if (config.driver === 'database' && ran < concurrency) {
+		const claimed = await claimDueJobsFromDb(queues, concurrency - ran);
+		for (const rec of claimed) {
+			if (ran >= concurrency) break;
+			await runJob(rec.id);
+			ran++;
+		}
 	}
 	return ran;
 }

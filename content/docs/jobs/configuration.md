@@ -36,11 +36,32 @@ configureQueue({
 
 ## Drivers
 
-| Driver           | Status    | Notes                                        |
-| ---------------- | --------- | -------------------------------------------- |
-| `memory`         | Available | In-process, zero config. Best for dev/tests. |
-| `database`       | Planned   | Durable jobs in your app database.           |
-| `redis` / BullMQ | Planned   | Production worker/throughput.                |
+| Driver           | Status    | Notes                                                     |
+| ---------------- | --------- | --------------------------------------------------------- |
+| `memory`         | Available | In-process, zero config. Best for dev/tests.              |
+| `database`       | Available | SQL-backed jobs via an `execute(sql)` adapter; see below. |
+| `redis` / BullMQ | Planned   | Production worker/throughput.                             |
+
+### Database driver
+
+Pass any database adapter exposing `execute(sql)` (for example, a Drizzle `db.execute` wrapper or `node:sqlite`). The driver creates an `omni_queue_jobs` table automatically and uses atomic `UPDATE ... RETURNING *` claiming where supported.
+
+```ts
+import { configureQueue } from 'omni-svelte/queue';
+import { DatabaseSync } from 'node:sqlite';
+
+const sqlite = new DatabaseSync('./jobs.sqlite');
+
+configureQueue({
+	driver: 'database',
+	database: {
+		execute: (sql) => sqlite.prepare(sql).all()
+	},
+	pollIntervalMs: 1000
+});
+```
+
+Run a worker with `startWorker()` (from `omni-svelte/queue/worker`) to poll due jobs and persist attempts, retries, completion, and failures. `recoverStuck()` on `DatabaseQueueDriver` resets jobs left in `processing` past a stale threshold.
 
 ## Durations
 
@@ -56,8 +77,6 @@ Examples: `'500ms'`, `'10s'`, `'5m'`, `'1h'`, `'1d'`.
 
 ## Coming next
 
-- Worker process (`startWorker`) and graceful shutdown
-- Redis/BullMQ and database drivers
-- Job chains/batches
-- Cron/scheduled jobs
+- Redis/BullMQ driver and multi-worker heartbeats
+- Full cron persistence, chain result passing, and batch callbacks
 - Dev inspector/test fake helpers

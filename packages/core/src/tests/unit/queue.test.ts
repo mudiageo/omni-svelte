@@ -6,6 +6,7 @@ import {
 	dispatch,
 	getQueueStatus,
 	drainQueue,
+	processPendingJobsOnce,
 	__resetQueueForTests
 } from '../../queue/index.js';
 import { JobMaxAttemptsError, JobTimeoutError, ValidationError } from '../../errors.js';
@@ -159,7 +160,133 @@ it('persists jobs to a database adapter when driver=database', async () => {
 	await job.dispatch({ hello: 'world' });
 	await drainQueue();
 	expect(calls.some((s) => s.includes('CREATE TABLE IF NOT EXISTS'))).toBe(true);
-	expect(calls.some((s) => s.includes('INSERT OR REPLACE INTO'))).toBe(true);
+	expect(
+		calls.some((s) => s.includes('INSERT INTO') && s.includes('ON CONFLICT(id) DO UPDATE'))
+	).toBe(true);
 	expect(calls.some((s) => s.includes('dbjob'))).toBe(true);
 	__resetQueueForTests();
+});
+
+describe('queue (database driver)', () => {
+	let sqlite: any;
+	let adapter: { execute: (sql: string) => Promise<any> };
+
+	beforeEach(async () => {
+		__resetQueueForTests();
+		const { DatabaseSync } = await import('node:sqlite');
+		sqlite = new DatabaseSync(':memory:');
+		adapter = {
+			async execute(sql: string) {
+				const trimmed = sql.trim();
+				if (/^(SELECT|UPDATE .* RETURNING)/i.test(trimmed)) {
+					return sqlite.prepare(sql).all();
+				}
+				sqlite.exec(sql);
+				return [];
+			}
+		};
+		configureQueue({ driver: 'database', default: 'default', database: adapter });
+	});
+
+	afterEach(() => {
+		__resetQueueForTests();
+		sqlite?.close();
+	});
+
+	it('atomically claims jobs once and persists ack/fail/release', async () => {
+		const { DatabaseQueueDriver } = await import('../../queue/database-driver.js');
+		const drv = new DatabaseQueueDriver(adapter);
+		const now = new Date();
+		const rec = {
+			id: 'job-1',
+			name: 'db-worker',
+			data: { n: 1 },
+			queue: 'default',
+			status: 'pending' as const,
+			attempts: 0,
+			maxAttempts: 3,
+			priority: 0,
+			backoffMs: 100,
+			backoffType: 'fixed' as const,
+			createdAt: now,
+			availableAt: now
+		};
+		await drv.save(rec);
+
+		const claimed = await drv.claimDue({ limit: 2 });
+		expect(claimed).toHaveLength(1);
+		expect(claimed[0].id).toBe('job-1');
+		expect(claimed[0].attempts).toBe(1);
+		expect(claimed[0].status).toBe('processing');
+		expect(await drv.claimDue({ limit: 2 })).toEqual([]);
+
+		const running = { ...claimed[0], status: 'processing' as const };
+		await drv.release(running, new Date(Date.now() + 1000));
+		expect(await drv.listDue()).toHaveLength(0); // delayed
+		await drv.release(running, new Date());
+		expect(await drv.claimNext()).toMatchObject({ id: 'job-1', attempts: 2 });
+
+		await drv.ack({ ...running, status: 'completed' as const, completedAt: new Date() });
+		expect(await drv.claimDue()).toEqual([]);
+	});
+
+	it('recovers stuck processing jobs', async () => {
+		const { DatabaseQueueDriver } = await import('../../queue/database-driver.js');
+		const drv = new DatabaseQueueDriver(adapter);
+		const old = new Date(Date.now() - 60_000);
+		await drv.save({
+			id: 'stuck',
+			name: 'stuck-job',
+			data: {},
+			queue: 'default',
+			status: 'processing',
+			attempts: 1,
+			maxAttempts: 3,
+			priority: 0,
+			backoffMs: 0,
+			backoffType: 'fixed',
+			createdAt: old,
+			availableAt: old,
+			processedAt: old
+		});
+		await drv.recoverStuck({ staleMs: 1000 });
+		expect((await drv.listDue()).map((j) => j.id)).toEqual(['stuck']);
+	});
+
+	it('processes externally enqueued DB jobs via processPendingJobsOnce', async () => {
+		const seen: number[] = [];
+		defineJob({
+			name: 'external',
+			attempts: 1,
+			handle: async ({ data }) => {
+				seen.push(data.n);
+			}
+		});
+		const { DatabaseQueueDriver } = await import('../../queue/database-driver.js');
+		const drv = new DatabaseQueueDriver(adapter);
+		const now = new Date();
+		await drv.save({
+			id: 'ext-1',
+			name: 'external',
+			data: { n: 42 },
+			queue: 'default',
+			status: 'pending',
+			attempts: 0,
+			maxAttempts: 1,
+			priority: 0,
+			backoffMs: 0,
+			backoffType: 'fixed',
+			createdAt: now,
+			availableAt: now
+		});
+		const ran = await processPendingJobsOnce({ concurrency: 2 });
+		expect(ran).toBe(1);
+		expect(seen).toEqual([42]);
+		const after = sqlite
+			.prepare('SELECT status, attempts, completed_at FROM omni_queue_jobs WHERE id = ?')
+			.get('ext-1') as any;
+		expect(after.status).toBe('completed');
+		expect(after.attempts).toBe(1);
+		expect(after.completed_at).toBeTruthy();
+	});
 });

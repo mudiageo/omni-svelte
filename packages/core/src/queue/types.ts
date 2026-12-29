@@ -74,7 +74,7 @@ export interface JobDefinition<TInput = unknown, TResult = unknown> {
 	}) => Promise<void> | void;
 }
 
-export interface JobHandle<TInput = unknown, TResult = unknown> {
+export interface JobHandle<TInput = unknown, _TResult = unknown> {
 	name: string;
 	dispatch: (data: TInput, options?: JobDispatchOptions) => Promise<JobRecord<TInput>>;
 	dispatchMany: (items: TInput[], options?: JobDispatchOptions) => Promise<JobRecord<TInput>[]>;

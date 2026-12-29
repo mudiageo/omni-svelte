@@ -16,17 +16,17 @@ function asRows(res: any): any[] {
 
 function rowToJob(row: any): JobRecord<any> | null {
 	if (!row) return null;
-	// support object rows or positional rows
 	const get = (k: string, i: number) => row[k] ?? row[i];
 	const id = get('id', 0);
 	if (!id) return null;
-	const dataRaw = get('data', 2);
-	let data: any = dataRaw;
+	const raw = get('data', 2);
+	let data: any = raw;
 	try {
-		data = typeof dataRaw === 'string' ? JSON.parse(dataRaw) : dataRaw;
+		data = typeof raw === 'string' ? JSON.parse(raw) : raw;
 	} catch {
 		/* keep raw */
 	}
+	const dateOrUndefined = (v: any) => (v ? new Date(v) : undefined);
 	return {
 		id: String(id),
 		name: String(get('name', 1)),
@@ -36,22 +36,36 @@ function rowToJob(row: any): JobRecord<any> | null {
 		attempts: Number(get('attempts', 5) ?? 0),
 		maxAttempts: Number(get('max_attempts', 6) ?? 1),
 		priority: Number(get('priority', 7) ?? 0),
-		availableAt: new Date(get('available_at', 8) ?? Date.now()),
-		createdAt: new Date(get('created_at', 9) ?? Date.now()),
-		processedAt: get('processed_at', 10) ? new Date(get('processed_at', 10)) : undefined,
-		completedAt: get('completed_at', 11) ? new Date(get('completed_at', 11)) : undefined,
-		failedAt: get('failed_at', 12) ? new Date(get('failed_at', 12)) : undefined,
+		availableAt: dateOrUndefined(get('available_at', 8)) ?? new Date(),
+		createdAt: dateOrUndefined(get('created_at', 9)) ?? new Date(),
+		processedAt: dateOrUndefined(get('processed_at', 10)),
+		completedAt: dateOrUndefined(get('completed_at', 11)),
+		failedAt: dateOrUndefined(get('failed_at', 12)),
 		error: get('error', 13) ?? undefined,
-		backoffMs: 0,
-		backoffType: 'fixed'
+		timeoutMs: get('timeout_ms', 14) != null ? Number(get('timeout_ms', 14)) : undefined,
+		backoffMs: get('backoff_ms', 15) != null ? Number(get('backoff_ms', 15)) : 0,
+		backoffType: (get('backoff_type', 16) ?? 'fixed') as 'fixed' | 'exponential',
+		uniqueKey: get('unique_key', 17) ?? undefined
 	};
 }
 
+/**
+ * Minimal SQL-backed queue driver for SQLite/Postgres-style adapters exposing `execute(sql)`.
+ * Uses `UPDATE ... RETURNING *` for atomic claiming (SQLite >= 3.35 / Postgres), with a
+ * conditional select+update fallback for other engines.
+ */
 export class DatabaseQueueDriver {
 	constructor(
 		private db: DatabaseQueueAdapter,
 		private table = 'omni_queue_jobs'
 	) {}
+
+	private whereDue(now: string, queues?: string[]): string {
+		const q = queues?.length
+			? ` AND queue IN (${queues.map((x) => `'${x.replace(/'/g, "''")}'`).join(',')})`
+			: '';
+		return `status='pending' AND available_at <= '${now}'${q}`;
+	}
 
 	async init() {
 		await this.db.execute(`CREATE TABLE IF NOT EXISTS ${this.table} (
@@ -68,47 +82,103 @@ export class DatabaseQueueDriver {
 			processed_at TEXT,
 			completed_at TEXT,
 			failed_at TEXT,
-			error TEXT
+			error TEXT,
+			timeout_ms INTEGER,
+			backoff_ms INTEGER,
+			backoff_type TEXT,
+			unique_key TEXT
 		)`);
+		// Best-effort column upgrades for tables created by earlier versions.
+		for (const col of [
+			'timeout_ms INTEGER',
+			'backoff_ms INTEGER',
+			'backoff_type TEXT',
+			'unique_key TEXT'
+		]) {
+			try {
+				await this.db.execute(`ALTER TABLE ${this.table} ADD COLUMN ${col}`);
+			} catch {
+				// column already exists
+			}
+		}
 	}
 
 	async save(job: JobRecord<any>) {
 		await this.init();
-		const values = `(${esc(job.id)},${esc(job.name)},${esc(JSON.stringify(job.data))},${esc(job.queue)},${esc(job.status)},${job.attempts},${job.maxAttempts},${job.priority ?? 0},${esc(job.availableAt.toISOString())},${esc(job.createdAt.toISOString())},${job.processedAt ? esc(job.processedAt.toISOString()) : 'NULL'},${job.completedAt ? esc(job.completedAt.toISOString()) : 'NULL'},${job.failedAt ? esc(job.failedAt.toISOString()) : 'NULL'},${job.error ? esc(job.error) : 'NULL'})`;
+		const values = `(${esc(job.id)},${esc(job.name)},${esc(JSON.stringify(job.data))},${esc(job.queue)},${esc(job.status)},${job.attempts},${job.maxAttempts},${job.priority ?? 0},${esc(job.availableAt.toISOString())},${esc(job.createdAt.toISOString())},${job.processedAt ? esc(job.processedAt.toISOString()) : 'NULL'},${job.completedAt ? esc(job.completedAt.toISOString()) : 'NULL'},${job.failedAt ? esc(job.failedAt.toISOString()) : 'NULL'},${job.error ? esc(job.error) : 'NULL'},${job.timeoutMs ?? 'NULL'},${job.backoffMs ?? 'NULL'},${esc(job.backoffType ?? 'fixed')},${esc(job.uniqueKey)})`;
 		await this.db.execute(
-			`INSERT INTO ${this.table} (id,name,data,queue,status,attempts,max_attempts,priority,available_at,created_at,processed_at,completed_at,failed_at,error) VALUES ${values} ON CONFLICT(id) DO UPDATE SET name=excluded.name,data=excluded.data,queue=excluded.queue,status=excluded.status,attempts=excluded.attempts,max_attempts=excluded.max_attempts,priority=excluded.priority,available_at=excluded.available_at,created_at=excluded.created_at,processed_at=excluded.processed_at,completed_at=excluded.completed_at,failed_at=excluded.failed_at,error=excluded.error`
+			`INSERT INTO ${this.table} (id,name,data,queue,status,attempts,max_attempts,priority,available_at,created_at,processed_at,completed_at,failed_at,error,timeout_ms,backoff_ms,backoff_type,unique_key) VALUES ${values} ON CONFLICT(id) DO UPDATE SET name=excluded.name,data=excluded.data,queue=excluded.queue,status=excluded.status,attempts=excluded.attempts,max_attempts=excluded.max_attempts,priority=excluded.priority,available_at=excluded.available_at,created_at=excluded.created_at,processed_at=excluded.processed_at,completed_at=excluded.completed_at,failed_at=excluded.failed_at,error=excluded.error,timeout_ms=excluded.timeout_ms,backoff_ms=excluded.backoff_ms,backoff_type=excluded.backoff_type,unique_key=excluded.unique_key`
 		);
 	}
 
 	async listDue(opts: { queues?: string[]; limit?: number } = {}): Promise<JobRecord<any>[]> {
 		await this.init();
-		const q = opts.queues?.length
-			? ` AND queue IN (${opts.queues.map((x) => `'${x.replace(/'/g, "''")}'`).join(',')})`
-			: '';
 		const now = new Date().toISOString();
 		const limit = Math.max(1, opts.limit ?? 20);
 		const res = await this.db.execute(
-			`SELECT * FROM ${this.table} WHERE status='pending' AND available_at <= '${now}'${q} ORDER BY priority DESC, created_at ASC LIMIT ${limit}`
+			`SELECT * FROM ${this.table} WHERE ${this.whereDue(now, opts.queues)} ORDER BY priority DESC, created_at ASC LIMIT ${limit}`
 		);
 		return asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[];
 	}
 
-	async claimNext(queues?: string[]) {
-		const due = await this.listDue({ queues, limit: 1 });
-		const job = due[0];
-		if (!job) return null;
+	/** Atomically claim up to `limit` due jobs, incrementing attempts once. */
+	async claimDue(opts: { queues?: string[]; limit?: number } = {}): Promise<JobRecord<any>[]> {
+		await this.init();
 		const now = new Date().toISOString();
-		await this.db.execute(
-			`UPDATE ${this.table} SET status='processing', attempts=attempts+1, processed_at='${now}' WHERE id='${String(job.id).replace(/'/g, "''")}' AND status='pending'`
-		);
-		return job;
+		const limit = Math.max(1, opts.limit ?? 1);
+		const predicate = this.whereDue(now, opts.queues);
+		const select = `SELECT id FROM ${this.table} WHERE ${predicate} ORDER BY priority DESC, created_at ASC LIMIT ${limit}`;
+		const update = `UPDATE ${this.table} SET status='processing', attempts=attempts+1, processed_at='${now}' WHERE id`;
+
+		// Atomic single-statement claim where supported (Postgres, SQLite >= 3.35).
+		try {
+			const res = await this.db.execute(
+				`UPDATE ${this.table} SET status='processing', attempts=attempts+1, processed_at='${now}' WHERE id IN (${select}) RETURNING *`
+			);
+			const rows = asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[];
+			if (rows.length) return rows;
+		} catch {
+			// Fallback for adapters without UPDATE ... RETURNING support.
+		}
+
+		const candidateRows = asRows(await this.db.execute(select));
+		const claimed: JobRecord<any>[] = [];
+		for (const candidate of candidateRows) {
+			const id = candidate.id ?? candidate[0];
+			const affected = await this.db.execute(
+				`${update}='${String(id).replace(/'/g, "''")}' AND ${predicate}`
+			);
+			const count =
+				typeof affected === 'number'
+					? affected
+					: ((affected as any)?.changes ?? (affected as any)?.rowCount ?? 1);
+			if (count > 0) {
+				const full = asRows(
+					await this.db.execute(
+						`SELECT * FROM ${this.table} WHERE id='${String(id).replace(/'/g, "''")}'`
+					)
+				)[0];
+				const job = rowToJob(full);
+				if (job) claimed.push(job);
+			}
+		}
+		return claimed;
 	}
 
-	async markCompleted(id: string) {
-		const now = new Date().toISOString();
-		await this.db.execute(
-			`UPDATE ${this.table} SET status='completed', completed_at='${now}' WHERE id=${esc(id)}`
-		);
+	async claimNext(queues?: string[]) {
+		return (await this.claimDue({ queues, limit: 1 }))[0] ?? null;
+	}
+
+	async ack(job: JobRecord<any>) {
+		await this.save({ ...job, status: 'completed', completedAt: new Date(), error: undefined });
+	}
+
+	async release(job: JobRecord<any>, availableAt: Date) {
+		await this.save({ ...job, status: 'pending', availableAt, processedAt: undefined });
+	}
+
+	async fail(job: JobRecord<any>, error: string) {
+		await this.save({ ...job, status: 'failed', failedAt: new Date(), error });
 	}
 
 	async recoverStuck(opts: { staleMs?: number } = {}) {
