@@ -501,25 +501,30 @@ export async function processPendingJobsOnce({
 	queues,
 	concurrency = 1
 }: { queues?: string[]; concurrency?: number } = {}) {
-	let ran = 0;
+	const limit = Math.max(1, concurrency);
+	const selected: string[] = [];
+	const now = Date.now();
 	for (const id of [...pending]) {
-		if (ran >= concurrency) break;
+		if (selected.length >= limit) break;
 		const job = jobs.get(id);
 		if (!job || job.status !== 'pending') continue;
 		if (queues && !queues.includes(job.queue)) continue;
-		if (job.availableAt.getTime() > Date.now()) continue;
-		await runJob(id);
-		ran++;
+		if (job.availableAt.getTime() > now) continue;
+		selected.push(id);
 	}
-	if (config.driver === 'database' && ran < concurrency) {
-		const claimed = await claimDueJobsFromDb(queues, concurrency - ran);
-		for (const rec of claimed) {
-			if (ran >= concurrency) break;
-			await runJob(rec.id);
-			ran++;
-		}
+	if (config.driver === 'database' && selected.length < limit) {
+		const claimed = await claimDueJobsFromDb(queues, limit - selected.length);
+		for (const rec of claimed) selected.push(rec.id);
 	}
-	return ran;
+	await Promise.allSettled(selected.map((id) => runJob(id)));
+	return selected.length;
+}
+
+/** Reset jobs left in `processing` past `staleMs` back to `pending` (database driver only). */
+export async function recoverStuckJobs(staleMs = 10 * 60 * 1000): Promise<void> {
+	if (config.driver !== 'database' || !config.database) return;
+	const db = await getDbDriver();
+	await db?.recoverStuck?.({ staleMs });
 }
 
 export interface ChainStep<T = any> {

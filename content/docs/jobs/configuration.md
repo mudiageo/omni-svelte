@@ -61,7 +61,16 @@ configureQueue({
 });
 ```
 
-Run a worker with `startWorker()` (from `omni-svelte/queue/worker`) to poll due jobs and persist attempts, retries, completion, and failures. `recoverStuck()` on `DatabaseQueueDriver` resets jobs left in `processing` past a stale threshold.
+Run a worker with `startWorker()` (from `omni-svelte/queue/worker`) to poll due jobs and persist attempts, retries, completion, and failures. The returned handle supports graceful shutdown and waits for in-flight jobs:
+
+```ts
+import { startWorker } from 'omni-svelte/queue/worker';
+
+const worker = startWorker({ concurrency: 4, intervalMs: 500, staleMs: 10 * 60_000 });
+process.on('SIGTERM', () => worker.stop());
+```
+
+A periodic heartbeat calls `recoverStuckJobs()` (also exported from `omni-svelte/queue`) to reset jobs left in `processing` past `staleMs` back to `pending`.
 
 ## Durations
 
@@ -78,5 +87,5 @@ Examples: `'500ms'`, `'10s'`, `'5m'`, `'1h'`, `'1d'`.
 ## Coming next
 
 - Redis/BullMQ driver and multi-worker heartbeats
-- Full cron persistence, chain result passing, and batch callbacks
+- Redis/BullMQ driver and persisted cron last-run timestamps
 - Dev inspector/test fake helpers

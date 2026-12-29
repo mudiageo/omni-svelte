@@ -402,3 +402,94 @@ describe('queue (cron, chains, batches)', () => {
 		expect(seen.sort()).toEqual([1, 2]);
 	});
 });
+
+describe('queue (worker)', () => {
+	beforeEach(() => {
+		__resetQueueForTests();
+		configureQueue({ driver: 'memory', default: 'default' });
+		vi.useRealTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it('processes jobs concurrently up to concurrency', async () => {
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const job = defineJob({
+			name: 'slow',
+			attempts: 1,
+			handle: async () => {
+				inFlight++;
+				maxInFlight = Math.max(maxInFlight, inFlight);
+				await new Promise((r) => setTimeout(r, 15));
+				inFlight--;
+			}
+		});
+		const records = [];
+		for (let i = 0; i < 4; i++) {
+			records.push(await job.dispatch({}, { queue: 'custom', delay: '10s' }));
+		}
+		for (const rec of records) rec.availableAt = new Date(Date.now() - 1);
+		const ran = await processPendingJobsOnce({ queues: ['custom'], concurrency: 2 });
+		expect(ran).toBe(2);
+		expect(maxInFlight).toBe(2);
+	});
+
+	it('stops gracefully and waits for in-flight jobs', async () => {
+		const { startWorker } = await import('../../queue/worker.js');
+		let finished = false;
+		const longJob = defineJob({
+			name: 'long',
+			attempts: 1,
+			handle: async () => {
+				await new Promise((r) => setTimeout(r, 25));
+				finished = true;
+			}
+		});
+		const rec = await longJob.dispatch({}, { delay: '5s' });
+		const worker = startWorker({ intervalMs: 5, concurrency: 1 });
+		rec.availableAt = new Date(Date.now() - 1);
+		await new Promise((r) => setTimeout(r, 5));
+		await worker.stop();
+		expect(worker.running).toBe(false);
+		expect(finished).toBe(true);
+	});
+
+	it('recovers stuck database jobs on worker start', async () => {
+		const { DatabaseSync } = await import('node:sqlite');
+		const { startWorker } = await import('../../queue/worker.js');
+		const { recoverStuckJobs } = await import('../../queue/index.js');
+		const sqlite = new DatabaseSync(':memory:');
+		configureQueue({
+			driver: 'database',
+			database: {
+				execute: (sql: string) => {
+					if (/^(SELECT|UPDATE .* RETURNING)/i.test(sql.trim())) return sqlite.prepare(sql).all();
+					sqlite.exec(sql);
+					return [];
+				}
+			},
+			pollIntervalMs: 10
+		});
+		await recoverStuckJobs(0);
+		const old = new Date(Date.now() - 20 * 60_000).toISOString();
+		sqlite.exec(
+			`INSERT INTO omni_queue_jobs (id,name,data,queue,status,attempts,max_attempts,priority,available_at,created_at,processed_at) VALUES ('stuck','recovered','{}','default','processing',1,3,0,'${old}','${old}','${old}')`
+		);
+		let ran = false;
+		defineJob({
+			name: 'recovered',
+			attempts: 3,
+			handle: async () => {
+				ran = true;
+			}
+		});
+		const worker = startWorker({ intervalMs: 10, staleMs: 10 * 60_000, heartbeatMs: 1000 });
+		await new Promise((r) => setTimeout(r, 30));
+		await worker.stop();
+		expect(ran).toBe(true);
+		sqlite.close();
+	});
+});
