@@ -104,9 +104,47 @@ async function deliver(message: MailMessage): Promise<void> {
 		return;
 	}
 
-	// Real providers are follow-up work; don't silently drop.
+	// Basic provider adapters (optional deps / fetch)
+	if (provider === 'resend') {
+		const key = (mailConfig as any).apiKey ?? (globalThis as any).process?.env?.RESEND_API_KEY;
+		if (!key) throw new Error('[omni:mail] resend provider requires apiKey or RESEND_API_KEY');
+		const res = await fetch('https://api.resend.com/emails', {
+			method: 'POST',
+			headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+			body: JSON.stringify({
+				from: msg.from,
+				to: normalizeRecipients(msg.to),
+				subject: msg.subject,
+				html: msg.html,
+				text: msg.text,
+				reply_to: msg.replyTo,
+				cc: msg.cc,
+				bcc: msg.bcc
+			})
+		});
+		if (!res.ok) throw new Error(`[omni:mail] resend failed: ${res.status} ${await res.text()}`);
+		return;
+	}
+	if (provider === 'smtp') {
+		const smtp = (mailConfig as any).smtp;
+		if (!smtp?.host) throw new Error('[omni:mail] smtp provider requires smtp config');
+		const nodemailer: any = await import(/* @vite-ignore */ 'nodemailer').catch(() => null);
+		if (!nodemailer) throw new Error('[omni:mail] smtp provider requires nodemailer');
+		const transporter = nodemailer.createTransport(smtp);
+		await transporter.sendMail({
+			from: msg.from,
+			to: msg.to,
+			subject: msg.subject,
+			html: msg.html,
+			text: msg.text,
+			cc: msg.cc,
+			bcc: msg.bcc,
+			replyTo: msg.replyTo
+		});
+		return;
+	}
 	console.warn(
-		`[omni:mail] provider '${provider}' is not implemented yet. Message was captured in memory.`
+		`[omni:mail] provider '${provider}' is not fully configured; message captured in memory.`
 	);
 }
 
