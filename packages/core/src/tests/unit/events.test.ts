@@ -98,6 +98,7 @@ describe('events', () => {
 			name: 'retry-capture',
 			event: evt,
 			attempts: 2,
+			backoff: 0,
 			handle: async () => {
 				attempts++;
 				if (attempts < 2) throw new Error('fail once');
@@ -106,7 +107,11 @@ describe('events', () => {
 
 		registerListeners([listener]);
 		await emit(evt, { n: 1 });
-		await drainQueue();
+		for (let i = 0; i < 20; i++) {
+			await drainQueue();
+			if (attempts >= 2) break;
+			await new Promise((r) => setTimeout(r, 10));
+		}
 		expect(attempts).toBe(2);
 	});
 });
