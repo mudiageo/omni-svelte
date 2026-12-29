@@ -466,7 +466,8 @@ describe('queue (worker)', () => {
 			driver: 'database',
 			database: {
 				execute: (sql: string) => {
-					if (/^(SELECT|(UPDATE|INSERT) .* RETURNING)/i.test(sql.trim())) return sqlite.prepare(sql).all();
+					if (/^(SELECT|(UPDATE|INSERT) .* RETURNING)/i.test(sql.trim()))
+						return sqlite.prepare(sql).all();
 					sqlite.exec(sql);
 					return [];
 				}
@@ -607,7 +608,8 @@ describe('queue (persisted cron slots)', () => {
 		const { DatabaseQueueDriver } = await import('../../queue/database-driver.js');
 		const sqlite = new DatabaseSync(':memory:');
 		const execute = (sql: string) => {
-			if (/^(SELECT|(UPDATE|INSERT) .* RETURNING)/i.test(sql.trim())) return sqlite.prepare(sql).all();
+			if (/^(SELECT|(UPDATE|INSERT) .* RETURNING)/i.test(sql.trim()))
+				return sqlite.prepare(sql).all();
 			sqlite.exec(sql);
 			return [];
 		};
