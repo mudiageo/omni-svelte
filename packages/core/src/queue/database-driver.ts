@@ -1,4 +1,5 @@
 import type { JobRecord } from './types.js';
+import { getQueueCronSchemaSQL, getQueueJobsSchemaSQL, QUEUE_JOBS_TABLE } from './schema.js';
 
 export interface DatabaseQueueAdapter {
 	execute(sql: string): Promise<any>;
@@ -66,7 +67,7 @@ function rowToJob(row: any): JobRecord<any> | null {
 export class DatabaseQueueDriver {
 	constructor(
 		private db: DatabaseQueueAdapter,
-		private table = 'omni_queue_jobs'
+		private table = QUEUE_JOBS_TABLE
 	) {}
 
 	private whereDue(now: string, queues?: string[]): string {
@@ -77,27 +78,9 @@ export class DatabaseQueueDriver {
 	}
 
 	async init() {
-		await this.db.execute(`CREATE TABLE IF NOT EXISTS ${this.table} (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			data TEXT NOT NULL,
-			queue TEXT NOT NULL,
-			status TEXT NOT NULL,
-			attempts INTEGER NOT NULL,
-			max_attempts INTEGER NOT NULL,
-			priority INTEGER NOT NULL DEFAULT 0,
-			available_at TEXT NOT NULL,
-			created_at TEXT NOT NULL,
-			processed_at TEXT,
-			completed_at TEXT,
-			failed_at TEXT,
-			error TEXT,
-			timeout_ms INTEGER,
-			backoff_ms INTEGER,
-			backoff_type TEXT,
-			unique_key TEXT,
-			result TEXT
-		)`);
+		for (const stmt of getQueueJobsSchemaSQL({ table: this.table })) {
+			await this.db.execute(stmt);
+		}
 		// Best-effort column upgrades for tables created by earlier versions.
 		for (const col of [
 			'timeout_ms INTEGER',
@@ -209,9 +192,9 @@ export class DatabaseQueueDriver {
 	/** Atomically claim a cron slot for `windowMs`, preventing duplicate ticks across workers. */
 	async claimCronSlot(key: string, windowMs: number): Promise<boolean> {
 		await this.init();
-		await this.db.execute(
-			`CREATE TABLE IF NOT EXISTS omni_cron_runs (key TEXT PRIMARY KEY, ran_at TEXT NOT NULL)`
-		);
+		for (const stmt of getQueueCronSchemaSQL({ cronTable: 'omni_cron_runs' })) {
+			await this.db.execute(stmt);
+		}
 		const now = new Date().toISOString();
 		const cutoff = new Date(Date.now() - windowMs).toISOString();
 		const countOf = (res: any) =>

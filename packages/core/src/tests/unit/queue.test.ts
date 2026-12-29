@@ -7,7 +7,10 @@ import {
 	getQueueStatus,
 	drainQueue,
 	processPendingJobsOnce,
-	__resetQueueForTests
+	__resetQueueForTests,
+	getQueueSchemaSQL,
+	getQueueJobsSchemaSQL,
+	getQueueCronSchemaSQL
 } from '../../queue/index.js';
 import { JobMaxAttemptsError, JobTimeoutError, ValidationError } from '../../errors.js';
 
@@ -623,5 +626,24 @@ describe('queue (persisted cron slots)', () => {
 		sqlite.prepare("UPDATE omni_cron_runs SET ran_at='2020-01-01T00:00:00.000Z'").run();
 		expect(await workerB.claimCronSlot(key, 60_000)).toBe(true);
 		sqlite.close();
+	});
+});
+
+describe('queue (schema helpers)', () => {
+	it('returns SQL to pre-create queue tables', () => {
+		const stmts = getQueueSchemaSQL({ dialect: 'sqlite', table: 'jobs', cronTable: 'cron_runs' });
+		expect(stmts).toHaveLength(3);
+		expect(stmts[0]).toContain('CREATE TABLE IF NOT EXISTS jobs');
+		expect(stmts[0]).toContain('unique_key');
+		expect(stmts[1]).toContain('jobs_status_available_idx');
+		expect(stmts[2]).toContain('CREATE TABLE IF NOT EXISTS cron_runs');
+	});
+
+	it('supports postgres/mysql dialect names', () => {
+		expect(getQueueJobsSchemaSQL({ dialect: 'postgresql' })[0]).toContain('TEXT PRIMARY KEY');
+		expect(getQueueJobsSchemaSQL({ dialect: 'mysql' })[0]).toContain('VARCHAR(191) PRIMARY KEY');
+		expect(getQueueCronSchemaSQL({ dialect: 'mysql', cronTable: 'cron_runs' })[0]).toContain(
+			'cron_runs'
+		);
 	});
 });

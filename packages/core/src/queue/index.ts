@@ -24,6 +24,15 @@ export type {
 	RedisQueueConfig
 } from './types.js';
 
+export {
+	getQueueJobsSchemaSQL,
+	getQueueCronSchemaSQL,
+	getQueueSchemaSQL,
+	QUEUE_JOBS_TABLE,
+	QUEUE_CRON_RUNS_TABLE
+} from './schema.js';
+export type { QueueSchemaDialect, QueueSchemaOptions } from './schema.js';
+
 let config: Required<Pick<QueueConfig, 'default' | 'driver' | 'concurrency'>> &
 	Pick<QueueConfig, 'database' | 'pollIntervalMs' | 'redis'> = {
 	default: 'default',

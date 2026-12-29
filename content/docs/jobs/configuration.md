@@ -74,6 +74,20 @@ A periodic heartbeat calls `recoverStuckJobs()` (also exported from `omni-svelte
 
 When using the database driver, cron ticks also persist their run slots in `omni_cron_runs` so multiple worker processes do not enqueue the same occurrence twice.
 
+### Schema / migrations
+
+Queue tables are auto-created at runtime. For migration-managed environments, export the SQL:
+
+```ts
+import { getQueueSchemaSQL } from 'omni-svelte/queue';
+
+for (const stmt of getQueueSchemaSQL({ dialect: 'postgres', table: 'omni_queue_jobs' })) {
+	await db.execute(stmt);
+}
+```
+
+This returns the jobs table/index and the `omni_cron_runs` slot table.
+
 ## Durations
 
 Duration values accept milliseconds (`5000`) or strings:
