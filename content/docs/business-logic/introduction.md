@@ -9,10 +9,10 @@ order: 1
 
 OmniSvelte events provide a small typed pub/sub API for decoupling app logic.
 
-- **Zero config** — in-memory event bus by default.
-- **Typed** — `defineEvent<T>()` carries payload type.
-- **Functional** — no class-based listeners.
-- **Composable with Queue** — queued listeners run through `omni-svelte/queue`.
+- **Zero config** â€” in-memory event bus by default.
+- **Typed** â€” `defineEvent<T>()` carries payload type.
+- **Functional** â€” no class-based listeners.
+- **Composable with Queue** â€” queued listeners run through `omni-svelte/queue`.
 
 ## Quick start
 
