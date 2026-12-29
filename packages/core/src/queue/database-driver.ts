@@ -65,6 +65,8 @@ function rowToJob(row: any): JobRecord<any> | null {
  * conditional select+update fallback for other engines.
  */
 export class DatabaseQueueDriver {
+	private initialized = false;
+	private cronInitialized = false;
 	constructor(
 		private db: DatabaseQueueAdapter,
 		private table = QUEUE_JOBS_TABLE
@@ -78,6 +80,7 @@ export class DatabaseQueueDriver {
 	}
 
 	async init() {
+		if (this.initialized) return;
 		for (const stmt of getQueueJobsSchemaSQL({ table: this.table })) {
 			await this.db.execute(stmt);
 		}
@@ -95,6 +98,7 @@ export class DatabaseQueueDriver {
 				// column already exists
 			}
 		}
+		this.initialized = true;
 	}
 
 	async save(job: JobRecord<any>) {
@@ -159,7 +163,7 @@ export class DatabaseQueueDriver {
 			const count =
 				typeof affected === 'number'
 					? affected
-					: ((affected as any)?.changes ?? (affected as any)?.rowCount ?? 1);
+					: ((affected as any)?.changes ?? (affected as any)?.rowCount ?? 0);
 			if (count > 0) {
 				const full = asRows(
 					await this.db.execute(
@@ -192,8 +196,11 @@ export class DatabaseQueueDriver {
 	/** Atomically claim a cron slot for `windowMs`, preventing duplicate ticks across workers. */
 	async claimCronSlot(key: string, windowMs: number): Promise<boolean> {
 		await this.init();
-		for (const stmt of getQueueCronSchemaSQL({ cronTable: 'omni_cron_runs' })) {
-			await this.db.execute(stmt);
+		if (!this.cronInitialized) {
+			for (const stmt of getQueueCronSchemaSQL({ cronTable: 'omni_cron_runs' })) {
+				await this.db.execute(stmt);
+			}
+			this.cronInitialized = true;
 		}
 		const now = new Date().toISOString();
 		const cutoff = new Date(Date.now() - windowMs).toISOString();
@@ -234,6 +241,7 @@ export class DatabaseQueueDriver {
 	}
 
 	async recoverStuck(opts: { staleMs?: number } = {}) {
+		await this.init();
 		const staleMs = opts.staleMs ?? 10 * 60 * 1000;
 		const cutoff = new Date(Date.now() - staleMs).toISOString();
 		await this.db.execute(

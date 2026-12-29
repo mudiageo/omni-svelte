@@ -60,11 +60,11 @@ export const resizeImage = defineJob({
 `handle()` receives:
 
 ```ts
-{
-	(data, // typed payload
-		attempt, // 1-based attempt number
-		job, // job record (id, queue, status, timestamps, ...)
-		signal); // AbortSignal (aborted on timeout)
+async handle({ data, attempt, job, signal }) {
+  // data    - typed payload
+  // attempt - 1-based attempt number
+  // job     - job record (id, queue, status, timestamps, ...)
+  // signal  - AbortSignal (aborted on timeout)
 }
 ```
 

@@ -67,12 +67,11 @@ const pending: string[] = [];
 const active = new Set<string>();
 const recentUnique = new Map<string, { expiresAt: number; jobId: string }>(); // uniqueKey -> reservation
 let draining: Promise<void> | null = null;
-let wake: (() => void) | null = null;
+const wakes = new Set<() => void>();
 
 function wakeDrain() {
-	if (wake) {
-		const w = wake;
-		wake = null;
+	for (const w of [...wakes]) {
+		wakes.delete(w);
 		w();
 	}
 }
@@ -157,34 +156,56 @@ export async function drainQueue(): Promise<void> {
 	// eslint-disable-next-line no-constant-condition
 	while (true) {
 		const now = Date.now();
-		const nextId = pending.find((id) => {
-			const job = jobs.get(id);
-			return job && job.status === 'pending' && job.availableAt.getTime() <= now && !active.has(id);
-		});
-		if (!nextId) {
-			// If there are delayed jobs, wait for the earliest one.
-			const delayed = pending
-				.map((id) => jobs.get(id))
-				.filter((j): j is JobRecord<any> => !!j && j.status === 'pending')
-				.sort((a, b) => a.availableAt.getTime() - b.availableAt.getTime())[0];
-			if (!delayed) return;
-			const waitMs = delayed.availableAt.getTime() - Date.now();
-			if (waitMs > 0) {
-				await new Promise<void>((resolve) => {
-					const t = setTimeout(() => {
-						if (wake === resolve) wake = null;
-						resolve();
-					}, waitMs);
-					wake = () => {
-						clearTimeout(t);
-						wake = null;
-						resolve();
-					};
-				});
+		const capacity = Math.max(1, config.concurrency) - active.size;
+		const ready: string[] = [];
+		if (capacity > 0) {
+			for (const id of pending) {
+				if (ready.length >= capacity) break;
+				const job = jobs.get(id);
+				if (
+					job &&
+					job.status === 'pending' &&
+					job.availableAt.getTime() <= now &&
+					!active.has(id)
+				) {
+					ready.push(id);
+				}
 			}
+		}
+		if (ready.length > 0) {
+			await Promise.allSettled(ready.map((id) => runJob(id)));
 			continue;
 		}
-		await runJob(nextId);
+
+		if (active.size > 0) {
+			// Wait for an in-flight job to wake us.
+			await new Promise<void>((resolve) => {
+				wakes.add(resolve);
+			});
+			continue;
+		}
+
+		// If there are delayed jobs, wait for the earliest one.
+		const delayed = pending
+			.map((id) => jobs.get(id))
+			.filter((j): j is JobRecord<any> => !!j && j.status === 'pending')
+			.sort((a, b) => a.availableAt.getTime() - b.availableAt.getTime())[0];
+		if (!delayed) return;
+		const waitMs = delayed.availableAt.getTime() - Date.now();
+		if (waitMs > 0) {
+			await new Promise<void>((resolve) => {
+				const t = setTimeout(() => {
+					wakes.delete(resolve);
+					resolve();
+				}, waitMs);
+				(t as any)?.unref?.();
+				wakes.add(() => {
+					clearTimeout(t);
+					wakes.delete(resolve);
+					resolve();
+				});
+			});
+		}
 	}
 }
 
@@ -196,6 +217,8 @@ async function runJob(jobId: string): Promise<void> {
 		job.status = 'failed';
 		job.failedAt = new Date();
 		job.error = `No handler registered for job: ${job.name}`;
+		removePending(jobId);
+		wakeDrain();
 		return;
 	}
 
@@ -236,6 +259,9 @@ async function runJob(jobId: string): Promise<void> {
 		active.delete(jobId);
 		removePending(jobId);
 		await persistJob(job);
+		wakeDrain();
+		pruneJobs();
+		pruneJobs();
 		await def.completed?.({ data: job.data, result, job });
 	} catch (error) {
 		active.delete(jobId);
@@ -247,6 +273,7 @@ async function runJob(jobId: string): Promise<void> {
 					: job.backoffMs;
 			job.availableAt = new Date(Date.now() + delay);
 			await persistJob(job);
+			wakeDrain();
 			scheduleDrain();
 			return;
 		}
@@ -256,6 +283,7 @@ async function runJob(jobId: string): Promise<void> {
 		job.error = error instanceof Error ? error.message : String(error);
 		removePending(jobId);
 		await persistJob(job);
+		wakeDrain();
 		const finalError =
 			error instanceof JobTimeoutError
 				? error
@@ -286,15 +314,37 @@ function removePending(jobId: string): void {
 	if (idx >= 0) pending.splice(idx, 1);
 }
 
+const MAX_RETAINED_JOBS = 1000;
+function pruneJobs(): void {
+	if (jobs.size <= MAX_RETAINED_JOBS) return;
+	const terminal = [...jobs.values()]
+		.filter((j) => j.status === 'completed' || j.status === 'failed')
+		.sort(
+			(a, b) =>
+				(a.completedAt ?? a.failedAt ?? a.createdAt).getTime() -
+				(b.completedAt ?? b.failedAt ?? b.createdAt).getTime()
+		);
+	for (const j of terminal) {
+		if (jobs.size <= MAX_RETAINED_JOBS) break;
+		jobs.delete(j.id);
+		if (j.uniqueKey) {
+			const u = recentUnique.get(j.uniqueKey);
+			if (u?.jobId === j.id) recentUnique.delete(j.uniqueKey);
+		}
+	}
+	// prune expired unique reservations opportunistically
+	const now = Date.now();
+	for (const [k, v] of recentUnique) {
+		if (v.expiresAt <= now) recentUnique.delete(k);
+	}
+}
+
 export async function enqueue<T>(
 	name: string,
 	data: T,
 	options: JobDispatchOptions = {}
 ): Promise<JobRecord<T>> {
 	const def = handlers.get(name);
-	if (!def && config.driver !== 'memory') {
-		// For non-memory drivers we may enqueue by name; for now keep simple.
-	}
 	const parsed = def ? parseSchema(name, def.schema, data) : data;
 	const now = Date.now();
 	const uniqueForMs =
@@ -339,13 +389,8 @@ export async function enqueue<T>(
 		availableAt: new Date(now + toMs(options.delay, 0)),
 		uniqueKey
 	};
-	jobs.set(job.id, job as JobRecord<any>);
-	pending.push(job.id);
-	pending.sort((a, b) => (jobs.get(b)?.priority ?? 0) - (jobs.get(a)?.priority ?? 0));
-	if (uniqueKey && uniqueForMs) {
-		recentUnique.set(uniqueKey, { expiresAt: now + uniqueForMs, jobId: job.id });
-	}
 
+	// Non-memory drivers persist to their backend; do not pollute in-memory pending queue.
 	if (config.driver === 'redis') {
 		const driver = await getRedisDriver();
 		await driver.enqueue(job);
@@ -353,12 +398,17 @@ export async function enqueue<T>(
 	}
 
 	if (config.driver === 'database' && config.database) {
-		try {
-			const db = await getDbDriver();
-			if (db) await db.save(job);
-		} catch (e) {
-			console.warn('[omni] queue db save failed:', e);
-		}
+		const db = await getDbDriver();
+		if (db) await db.save(job);
+		else throw new Error('[omni] queue database driver is not configured');
+		return job;
+	}
+
+	jobs.set(job.id, job as JobRecord<any>);
+	pending.push(job.id);
+	pending.sort((a, b) => (jobs.get(b)?.priority ?? 0) - (jobs.get(a)?.priority ?? 0));
+	if (uniqueKey && uniqueForMs) {
+		recentUnique.set(uniqueKey, { expiresAt: now + uniqueForMs, jobId: job.id });
 	}
 
 	wakeDrain();
@@ -513,7 +563,25 @@ async function claimDueJobsFromDb(queues?: string[], limit = 20): Promise<JobRec
 	const claimed: JobRecord<any>[] = [];
 	for (const row of await db.claimDue({ queues, limit })) {
 		const def = handlers.get(row.name);
-		if (!def) continue;
+		if (!def) {
+			// Release orphaned claims so they don't stay stuck in processing.
+			const orphan: JobRecord<any> = {
+				...row,
+				status: 'failed',
+				failedAt: new Date(),
+				error: `No handler registered for job: ${row.name}`,
+				attempts: Number(row.attempts ?? 1),
+				maxAttempts: Number(row.maxAttempts ?? 1),
+				createdAt: row.createdAt ? new Date(row.createdAt) : new Date(),
+				availableAt: row.availableAt ? new Date(row.availableAt) : new Date(),
+				priority: Number(row.priority ?? 0),
+				backoffMs: Number(row.backoffMs ?? 0),
+				backoffType: (row.backoffType ?? 'fixed') as 'fixed' | 'exponential'
+			};
+			jobs.set(orphan.id, orphan);
+			await db.save?.(orphan);
+			continue;
+		}
 		const rec = hydrateDbJob(row, def);
 		// DB already incremented attempts; keep local attempts one behind so runJob's increment matches DB.
 		rec.attempts = Math.max(0, Number(row.attempts ?? 1) - 1);
@@ -530,6 +598,14 @@ export async function processPendingJobsOnce({
 	const limit = Math.max(1, concurrency);
 	const selected: string[] = [];
 	const now = Date.now();
+
+	if (config.driver === 'database') {
+		const claimed = await claimDueJobsFromDb(queues, limit);
+		for (const rec of claimed) selected.push(rec.id);
+		await Promise.allSettled(selected.map((id) => runJob(id)));
+		return selected.length;
+	}
+
 	for (const id of [...pending]) {
 		if (selected.length >= limit) break;
 		const job = jobs.get(id);
@@ -537,10 +613,6 @@ export async function processPendingJobsOnce({
 		if (queues && !queues.includes(job.queue)) continue;
 		if (job.availableAt.getTime() > now) continue;
 		selected.push(id);
-	}
-	if (config.driver === 'database' && selected.length < limit) {
-		const claimed = await claimDueJobsFromDb(queues, limit - selected.length);
-		for (const rec of claimed) selected.push(rec.id);
 	}
 	await Promise.allSettled(selected.map((id) => runJob(id)));
 	return selected.length;
@@ -716,5 +788,5 @@ export function __resetQueueForTests(): void {
 	config = { default: 'default', driver: 'memory', concurrency: 1 };
 	dbDriver = null;
 	draining = null;
-	wake = null;
+	wakes.clear();
 }

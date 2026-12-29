@@ -4,7 +4,12 @@
  * If the input is a number, it is assumed to be milliseconds.
  */
 export function parseDuration(duration: string | number): number {
-	if (typeof duration === 'number') return duration;
+	if (typeof duration === 'number') {
+		if (!Number.isFinite(duration) || duration < 0) {
+			throw new Error(`Invalid duration: ${duration}`);
+		}
+		return duration;
+	}
 
 	const match = duration.match(/^(\d+)(ms|s|m|h|d)$/);
 	if (!match) {

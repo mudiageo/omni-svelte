@@ -1,4 +1,5 @@
 import { parseDuration } from '../utils/duration.js';
+import { JobTimeoutError } from '../errors.js';
 import type { JobDefinition, JobRecord, RedisQueueConfig } from './types.js';
 
 export interface RedisWorkerHandle {
@@ -89,15 +90,34 @@ export class RedisQueueDriver {
 					const def = handlers.get(bullJob.name);
 					if (!def) throw new Error(`No handler registered for job: ${bullJob.name}`);
 					const record = this.toRecord(bullJob, def);
-					const signal = new AbortController().signal;
-					const result = await def.handle({
-						data: bullJob.data,
-						job: record,
-						attempt: (bullJob.attemptsMade ?? 0) + 1,
-						signal
-					});
-					await def.completed?.({ data: bullJob.data, result, job: record });
-					return result;
+					const controller = new AbortController();
+					const timeoutMs = record.timeoutMs;
+					let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+					try {
+						const timeoutPromise = timeoutMs
+							? new Promise<never>((_, reject) => {
+									timeoutHandle = setTimeout(() => {
+										controller.abort();
+										reject(new JobTimeoutError(bullJob.name, timeoutMs));
+									}, timeoutMs);
+								})
+							: null;
+						const resultPromise = Promise.resolve(
+							def.handle({
+								data: bullJob.data,
+								job: record,
+								attempt: (bullJob.attemptsMade ?? 0) + 1,
+								signal: controller.signal
+							})
+						);
+						const result = timeoutPromise
+							? await Promise.race([resultPromise, timeoutPromise])
+							: await resultPromise;
+						await def.completed?.({ data: bullJob.data, result, job: record });
+						return result;
+					} finally {
+						if (timeoutHandle) clearTimeout(timeoutHandle);
+					}
 				},
 				{
 					connection: this.config.connection,

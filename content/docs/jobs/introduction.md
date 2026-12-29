@@ -53,7 +53,8 @@ No queue config is required. By default jobs run with the in-memory driver.
 ## What runs where
 
 - **Memory driver (default):** runs jobs in-process. Great for local dev and tests.
-- **Redis/database drivers:** planned next (same job API, different driver).
+- **Database driver:** persists jobs in SQL tables (`omni_queue_jobs`, `omni_cron_runs`) and claims work atomically for safe multi-worker processing.
+- **Redis/BullMQ driver (optional):** uses BullMQ when `driver: 'redis'` is configured (lazy-loaded; no Redis dep required unless used).
 
 ## Next
 
