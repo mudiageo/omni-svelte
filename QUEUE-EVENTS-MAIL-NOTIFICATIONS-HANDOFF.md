@@ -15,19 +15,23 @@ Do not commit case-collision noise: `apps/docs/src/lib/components/docs/{Callout,
 ## Implemented
 
 ### Queue (#173)
+
 - Zero-config memory queue (`configureQueue` optional).
-- Functional `defineJob({ name, schema?, handle, attempts?, backoff?, timeout?, uniqueFor?, queue?, cron?, cronInput? })`.
+- Functional `defineJob({ name, schema?, handle, attempts?, backoff?, timeout?, uniqueFor?, queue?, cron?, cronInput?, cronOptions? })`.
 - Typed handle: `dispatch()`, `dispatchMany()`, `enqueue()`.
-- Retries/backoff, timeout (`AbortSignal`), delay, priority, `uniqueFor` dedupe.
+- Retries/backoff, timeout (`AbortSignal`), delay, priority, `uniqueFor`/`uniqueKey` dedupe.
 - Shared `parseDuration()` (`ms/s/m/h/d`) in `packages/core/src/utils/duration.ts`; auth rate-limit uses it.
 - Queue errors in `packages/core/src/errors.ts`: `QueueError`, `JobTimeoutError`, `JobMaxAttemptsError`.
-- Worker: `processPendingJobsOnce()` + `startWorker()` (`packages/core/src/queue/worker.ts`, export `omni-svelte/queue/worker`).
-- Basic `chain()` and `batch()` helpers.
-- Basic cron registration (`@every 5m` and `*/n * * * *`).
+- Database driver (`packages/core/src/queue/database-driver.ts`): `omni_queue_jobs` table, atomic `UPDATE ... RETURNING *` claim with conditional-update fallback, persist attempts/backoff/result/errors, `recoverStuck()`, persisted cron slots (`omni_cron_runs`) for multi-worker dedupe.
+- Optional Redis/BullMQ driver (`packages/core/src/queue/redis-driver.ts`): lazily imports `bullmq`, maps `defineJob` to BullMQ Queue/Worker, graceful `stop()`.
+- Worker: `processPendingJobsOnce()` (up to `concurrency` in parallel) + `startWorker()` returning `WorkerHandle` with graceful shutdown, heartbeat-based stuck-job recovery, and Redis worker support (`packages/core/src/queue/worker.ts`, export `omni-svelte/queue/worker`).
+- `chain()` (result passing, function data builders, stop-on-failure, `ChainResult`), `batch()` (`progress()`, `wait()`, `onComplete`/`onFailure`), `getJob()`.
+- Cron: real 5-field parser + aliases + `@every` + IANA timezone (`packages/core/src/queue/cron.ts`), tick dedupe with `uniqueKey`, persisted DB cron slots.
 - Docs: `content/docs/jobs/{introduction,defining-jobs,dispatching,configuration}.md`.
-- Tests: `packages/core/src/tests/unit/queue.test.ts`.
+- Tests: `packages/core/src/tests/unit/queue.test.ts` (21 tests, incl. SQLite and fake BullMQ).
 
 ### Events (#176)
+
 - Functional typed `defineEvent`, `defineListener`, `registerListeners`/`registerEvents`.
 - Legacy `on/once/emit/off/listenerCount/eventNames` kept.
 - Queued listeners dispatch through queue.
@@ -35,64 +39,39 @@ Do not commit case-collision noise: `apps/docs/src/lib/components/docs/{Callout,
 - Tests: `packages/core/src/tests/unit/events.test.ts`.
 
 ### Mail (#177)
+
 - Zero-config console mail provider.
 - `mail()` builder + `defineMailable()`.
 - `send()`, `sendTemplate()`, `mail().later()` via queue.
 - Auth helpers (`sendResetPasswordEmail`, `sendVerificationEmail`, `sendMagicLink`, `sendVerificationOTP`) use mailer (safe default).
+- Real providers (`packages/core/src/mail/drivers.ts`): Resend, SendGrid, Postmark (`fetch`), optional SMTP (`nodemailer`) and SES (`@aws-sdk/client-ses`), custom `driver` override.
 - Docs: `content/docs/email/{introduction,mailables,configuration}.md`.
 - Tests: `packages/core/src/tests/unit/mail.test.ts`.
 
 ### Notifications (#179)
+
 - Functional `defineNotification`/`notify`/`notify.later`.
-- Channels: database (in-memory) + mail implemented; sms/push/slack/webhook basic handlers added (console/fetch).
+- Channels: database, mail, sms, push, slack, webhook (console/fetch defaults; configurable adapters; per-channel error isolation).
+- Per-user routing via `configureNotifications({ routes })`, queued delivery retries (`attempts`, `backoff`, `queue`) that skip already-delivered channels and keep stable database record ids.
 - Feed helpers: `notifications.for(id).get/paginate/unread/unreadCount`, `markRead`, `markAllRead`.
-- `configureNotifications({ storage, database })` hook added (not fully wired to DB persistence).
+- SQL persistence (`packages/core/src/notifications/database-store.ts`, `omni_notifications`) via `configureNotifications({ storage: 'database', database, table })` with memory fallback.
 - Docs: `content/docs/notifications/{introduction,channels}.md`.
 - Tests: `packages/core/src/tests/unit/notifications.test.ts`.
 
 ## Left to implement
 
-### 1) Queue durable drivers/workers (DB/Redis/BullMQ)
-Files: `packages/core/src/queue/index.ts`, `packages/core/src/queue/types.ts`, new `packages/core/src/queue/drivers/*`, `packages/core/src/queue/worker.ts`, `packages/core/package.json`
-- Real driver interface: enqueue/claim/ack/fail/release/dead-letter.
-- DB driver: durable table (e.g. `omni_queue_jobs`), atomic claim by dialect, persist attempts/backoff/available_at/errors, recover stuck jobs.
-- Redis/BullMQ adapter: optional dep, map defineJob to BullMQ Queue/Worker; keep memory default.
-- Worker: graceful shutdown, per-queue concurrency, polling interval config, heartbeats/stuck-job handling.
-- Keep zero-config memory default.
-
-### 2) Queue cron/chains/batches (complete)
-- Cron: robust cron parsing + timezone + persisted last-run/dedupe (avoid duplicate ticks across workers).
-- Chains: pass previous result to next step context, stop/cancel semantics, chain id/result.
-- Batches: progress/counts, completion/failure callbacks, optional persistence.
-
-### 3) Mail real providers
-Files: `packages/core/src/mail/index.ts` (+ `packages/core/src/mail/drivers/*`)
-- SMTP/Resend/SES/Postmark/SendGrid adapters as optional deps.
-- Keep console/log default; config selects provider.
-
-### 4) Notifications persisted storage
-Files: `packages/core/src/notifications/index.ts` (+ storage/driver files)
-- Fully wire `configureNotifications({storage:'database', database})`.
-- Persist/read/markRead/markAllRead via DB table (dialect-aware) with memory fallback.
-- Add schema/migration strategy for notifications table.
-
-### 5) Notification channel adapters
-- Real SMS/push/slack/webhook adapters/config; per-user routing (phone/pushTokens/webhookUrl).
-- Error isolation per channel; retries via queue where appropriate.
-
-### 6) Tests/docs
-- Add tests for new drivers/workers/cron/chains/batches/channels/persistence.
-- Update docs pages to match real behavior; keep zero-config examples first.
+1. **Schema/migration integration for `omni_notifications` and `omni_queue_jobs`** — optional Drizzle schema export or migration helper so users can pre-create tables in production databases (runtime auto-create remains).
+2. **Real third-party channel adapters** — concrete SMS (Twilio/vonage), push (FCM/APNs), and Slack/Webhook auth/signing helpers via `configureNotifications({ channels })`, plus persisted per-user preferences.
+3. **CI confirmation** — GitHub Actions `Lint, Build & Test (22.x/24.x)` on all four PRs after final push.
 
 ## Validation notes
-- Targeted tests passed locally during implementation:
-  - queue: 6 passed (`packages/core/src/tests/unit/queue.test.ts`)
-  - events: 5 passed (`packages/core/src/tests/unit/events.test.ts`)
-  - mail: 4 passed (`packages/core/src/tests/unit/mail.test.ts`)
-  - notifications: 3 passed (`packages/core/src/tests/unit/notifications.test.ts`)
+
+- Targeted tests passed in worktree after final push: 41 tests across queue (21), events (5), mail (7), notifications (8).
+- `vp check` clean on touched source/docs (committed blobs are LF; local Windows checkout uses CRLF).
 - Full CI not run locally in worktree.
 
 ## Design constraints
+
 - Functional/object-first APIs (no class-based public API).
 - Zero-config defaults (memory/console).
 - One queueing mechanism for background work.
