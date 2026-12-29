@@ -40,6 +40,17 @@ type ListenerEntry = { handler: EventHandler; once: boolean };
 
 const listeners = new Map<string, Set<ListenerEntry>>();
 const listenerJobs = new Map<string, JobHandle<any, unknown>>();
+const listenerDefs = new Map<string, ListenerDef<any>>();
+
+function isQueuedListener(def: ListenerDef<any>): boolean {
+	return (
+		def.queue !== undefined ||
+		def.delay !== undefined ||
+		def.attempts !== undefined ||
+		def.backoff !== undefined ||
+		def.timeout !== undefined
+	);
+}
 
 function eventName(event: EventDef<any> | string): string {
 	return typeof event === 'string' ? event : event.name;
@@ -57,8 +68,9 @@ export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): List
 		throw new Error(`defineListener(${def.name}): handle is required`);
 
 	// If queued, register an internal job so dispatch goes through the queue system.
-	if (def.queue !== undefined || def.delay !== undefined) {
+	if (isQueuedListener(def)) {
 		const jobName = `__event_listener__:${def.name}`;
+		listenerDefs.set(jobName, def as ListenerDef<any>);
 		if (!listenerJobs.has(jobName)) {
 			const job = defineJob({
 				name: jobName,
@@ -66,8 +78,10 @@ export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): List
 				attempts: def.attempts,
 				backoff: def.backoff,
 				timeout: def.timeout,
-				handle: async ({ data }) => {
-					await def.handle({ data: data.payload, event: data.event });
+				handle: async ({ data }: any) => {
+					const current = listenerDefs.get(jobName);
+					if (!current) return;
+					await current.handle({ data: (data as any).payload, event: (data as any).event });
 				}
 			});
 			listenerJobs.set(jobName, job);
@@ -79,11 +93,8 @@ export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): List
 export function registerListeners(defs: Array<ListenerDef<any>>): () => void {
 	const unsubs = defs.map((def) => {
 		const name = eventName(def.event);
-		const isQueued =
-			def.queue !== undefined ||
-			def.delay !== undefined ||
-			listenerJobs.has(`__event_listener__:${def.name}`);
-		if (isQueued) {
+		const queued = isQueuedListener(def) || listenerJobs.has(`__event_listener__:${def.name}`);
+		if (queued) {
 			// ensure job exists (defineListener may not have been called in queued mode by user)
 			if (!listenerJobs.has(`__event_listener__:${def.name}`)) {
 				defineListener(def);
