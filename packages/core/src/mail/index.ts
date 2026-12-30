@@ -162,6 +162,7 @@ function assertNoCrlfFields(message: MailMessage): void {
 	for (const addr of recipients(message.to)) assertNoCrlf('to', addr);
 	for (const addr of recipients(message.cc)) assertNoCrlf('cc', addr);
 	for (const addr of recipients(message.bcc)) assertNoCrlf('bcc', addr);
+	for (const tag of message.tags ?? []) assertNoCrlf('tag', String(tag));
 	for (const [k, v] of Object.entries(message.headers ?? {})) {
 		assertNoCrlf(`header:${k}`, k);
 		assertNoCrlf(`header:${k}`, String(v));

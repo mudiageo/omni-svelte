@@ -198,6 +198,10 @@ export async function sendViaSmtp(message: MailMessage, config: MailProviderConf
 		}
 		smtpTransporter = { key, transporter: nodemailer.createTransport(smtp) };
 	}
+	const headers = {
+		...(message.headers ?? {}),
+		...(message.tags?.length ? { 'X-Tags': message.tags.join(',') } : {})
+	};
 	await smtpTransporter.transporter.sendMail({
 		from: message.from,
 		to: message.to,
@@ -207,10 +211,7 @@ export async function sendViaSmtp(message: MailMessage, config: MailProviderConf
 		cc: message.cc,
 		bcc: message.bcc,
 		replyTo: message.replyTo,
-		headers: {
-			...(message.headers ?? {}),
-			...(message.tags?.length ? { 'X-Tags': message.tags.join(',') } : {})
-		},
+		...(Object.keys(headers).length ? { headers } : {}),
 		attachments: message.attachments
 	});
 }
