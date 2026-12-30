@@ -159,7 +159,12 @@ export async function sendViaPostmark(
 			Headers: message.headers
 				? Object.entries(message.headers).map(([Name, Value]) => ({ Name, Value }))
 				: undefined,
-			...(message.tags?.length ? { Tag: message.tags[0] } : {}),
+			...(message.tags?.length
+				? {
+						Tag: message.tags[0],
+						Metadata: Object.fromEntries(message.tags.map((t, i) => [`tag_${i + 1}`, t]))
+					}
+				: {}),
 			...(message.attachments?.length
 				? {
 						Attachments: message.attachments.map((a) => ({
@@ -202,7 +207,10 @@ export async function sendViaSmtp(message: MailMessage, config: MailProviderConf
 		cc: message.cc,
 		bcc: message.bcc,
 		replyTo: message.replyTo,
-		headers: message.headers,
+		headers: {
+			...(message.headers ?? {}),
+			...(message.tags?.length ? { 'X-Tags': message.tags.join(',') } : {})
+		},
 		attachments: message.attachments
 	});
 }

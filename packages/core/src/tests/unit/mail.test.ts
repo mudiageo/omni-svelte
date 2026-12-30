@@ -150,4 +150,26 @@ describe('mail (template)', () => {
 		const [msg] = getSentMessages();
 		expect(msg.html).toContain('Hello Ada (Ada)');
 	});
+
+	it('escapes template values and rejects CRLF in headers', async () => {
+		const { sendTemplate } = await import('../../mail/index.js');
+		await sendTemplate({
+			to: 'a@example.com',
+			subject: 'Hi',
+			template: '<p>{{name}}</p>',
+			data: { name: '<b>Ada</b>' }
+		});
+		expect(getSentMessages().at(-1)?.html).toContain('&lt;b&gt;Ada&lt;/b&gt;');
+		await expect(send({ to: 'a@example.com', subject: 'bad\nsubject', text: 'x' })).rejects.toThrow(
+			/CRLF/
+		);
+	});
+
+	it('does not retain messages when using a custom driver', async () => {
+		const custom = vi.fn(async () => {});
+		configureMail({ provider: 'console', driver: custom, from: 'noreply@example.com' });
+		await send({ to: 'a@example.com', subject: 'No retain', text: 'x' });
+		expect(custom).toHaveBeenCalledTimes(1);
+		expect(getSentMessages()).toHaveLength(0);
+	});
 });
