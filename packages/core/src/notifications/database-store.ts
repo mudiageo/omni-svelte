@@ -67,7 +67,10 @@ export class NotificationDatabaseStore {
 				})) {
 					await this.db.execute(stmt);
 				}
-			})();
+			})().catch((e) => {
+				this.initPromise = null;
+				throw e;
+			});
 		}
 		await this.initPromise;
 	}
