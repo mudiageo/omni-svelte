@@ -120,6 +120,13 @@ export function registerListeners(defs: Array<ListenerDef<any>>): () => void {
 	return () => unsubs.forEach((s) => s.unsubscribe());
 }
 
+function unsubscribeEntry(name: string, entry: ListenerEntry) {
+	const set = listeners.get(name);
+	if (!set) return;
+	set.delete(entry);
+	if (set.size === 0) listeners.delete(name);
+}
+
 /** Register an event listener */
 export function on<T = any>(
 	event: EventDef<T> | string,
@@ -133,9 +140,7 @@ export function on<T = any>(
 		event: name,
 		handler: handler as EventHandler,
 		once: false,
-		unsubscribe: () => {
-			listeners.get(name)?.delete(entry);
-		}
+		unsubscribe: () => unsubscribeEntry(name, entry)
 	};
 }
 
@@ -152,25 +157,23 @@ export function once<T = any>(
 		event: name,
 		handler: handler as EventHandler,
 		once: true,
-		unsubscribe: () => {
-			listeners.get(name)?.delete(entry);
-		}
+		unsubscribe: () => unsubscribeEntry(name, entry)
 	};
 }
 
-type EventPayload<E> = E extends EventDef<infer P> ? P : E extends string ? any : never;
-
 /** Emit an event. Supports typed event defs and string names. */
-export async function emit<E extends EventDef<any> | string>(
-	event: E,
-	...args: EventPayload<E> extends void ? [] : [payload: EventPayload<E>]
-): Promise<void> {
-	const payload = (args as any)[0] as EventPayload<E>;
+export async function emit<TPayload>(
+	event: EventDef<TPayload>,
+	...args: TPayload extends void ? [] : [payload: TPayload]
+): Promise<void>;
+export async function emit(event: string, payload?: any): Promise<void>;
+export async function emit(event: EventDef<any> | string, payload?: any): Promise<void> {
 	const name = eventName(event);
 	const eventListeners = listeners.get(name);
 	if (!eventListeners || eventListeners.size === 0) return;
 
 	for (const entry of [...eventListeners]) {
+		// remove once listeners before awaiting so concurrent/re-entrant emits don't double-call
 		if (entry.once) eventListeners.delete(entry);
 		try {
 			await entry.handler(payload);

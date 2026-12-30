@@ -6,6 +6,8 @@ import {
 	on,
 	once,
 	emit,
+	off,
+	eventNames,
 	listenerCount,
 	__resetEventsForTests
 } from '../../events/index.js';
@@ -113,5 +115,81 @@ describe('events', () => {
 			await new Promise((r) => setTimeout(r, 10));
 		}
 		expect(attempts).toBe(2);
+	});
+
+	it('isolates handler errors', async () => {
+		const e = defineEvent<number>('err');
+		const seen: number[] = [];
+		const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+		on(e, () => {
+			throw new Error('boom');
+		});
+		on(e, (n) => seen.push(n));
+		await emit(e, 1);
+		expect(seen).toEqual([1]);
+		expect(spy).toHaveBeenCalled();
+		spy.mockRestore();
+	});
+
+	it('off() removes one or all events and eventNames() reflects registry', async () => {
+		const a = defineEvent<void>('a');
+		const b = defineEvent<void>('b');
+		on(a, () => {});
+		on(b, () => {});
+		expect(eventNames().sort()).toEqual(['a', 'b']);
+		off(a);
+		expect(eventNames()).toEqual(['b']);
+		off();
+		expect(eventNames()).toEqual([]);
+	});
+
+	it('validates defineEvent/defineListener', () => {
+		expect(() => defineEvent('')).toThrow(/name is required/);
+		expect(() => defineListener({ name: '', event: 'x', handle: async () => {} } as any)).toThrow(
+			/name is required/
+		);
+		expect(() =>
+			defineListener({ name: 'x', event: '' as any, handle: async () => {} } as any)
+		).toThrow(/event is required/);
+		expect(() => defineListener({ name: 'x', event: 'e' } as any)).toThrow(/handle is required/);
+	});
+
+	it('once listeners are removed before await (no double-call on concurrent emit)', async () => {
+		const e = defineEvent<void>('once.concurrent');
+		let calls = 0;
+		let resolve!: () => void;
+		const gate = new Promise<void>((r) => (resolve = r));
+		once(e, async () => {
+			calls++;
+			await gate;
+		});
+		const p1 = emit(e);
+		const p2 = emit(e); // should not call handler again
+		resolve();
+		await Promise.all([p1, p2]);
+		expect(calls).toBe(1);
+		expect(listenerCount(e)).toBe(0);
+	});
+
+	it('accepts queued listener retry/timeout options', async () => {
+		vi.useFakeTimers();
+		const evt = defineEvent<void>('timeouted');
+		const seen: string[] = [];
+		const listener = defineListener({
+			name: 'timeout-listener',
+			event: evt,
+			queue: 'events',
+			timeout: 1000,
+			attempts: 1,
+			handle: async () => {
+				seen.push('ran');
+			}
+		});
+		registerListeners([listener]);
+		await emit(evt);
+		await vi.runAllTimersAsync();
+		await drainQueue();
+		expect(seen).toEqual(['ran']);
+		vi.useRealTimers();
 	});
 });
