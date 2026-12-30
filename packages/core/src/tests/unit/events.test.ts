@@ -69,28 +69,31 @@ describe('events', () => {
 
 	it('routes queued listeners through the queue', async () => {
 		vi.useFakeTimers();
-		const evt = defineEvent<{ email: string }>('user.queued');
-		const seen: string[] = [];
+		try {
+			const evt = defineEvent<{ email: string }>('user.queued');
+			const seen: string[] = [];
 
-		const listener = defineListener({
-			name: 'queued-capture',
-			event: evt,
-			queue: 'events',
-			delay: 10,
-			handle: async ({ data }) => {
-				seen.push(data.email);
-			}
-		});
+			const listener = defineListener({
+				name: 'queued-capture',
+				event: evt,
+				queue: 'events',
+				delay: 10,
+				handle: async ({ data }) => {
+					seen.push(data.email);
+				}
+			});
 
-		registerListeners([listener]);
-		await emit(evt, { email: 'q@example.com' });
+			registerListeners([listener]);
+			await emit(evt, { email: 'q@example.com' });
 
-		// queued, not run yet
-		expect(seen).toEqual([]);
-		await vi.advanceTimersByTimeAsync(20);
-		await drainQueue();
-		expect(seen).toEqual(['q@example.com']);
-		vi.useRealTimers();
+			// queued, not run yet
+			expect(seen).toEqual([]);
+			await vi.advanceTimersByTimeAsync(20);
+			await drainQueue();
+			expect(seen).toEqual(['q@example.com']);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('treats attempts/backoff/timeout as queued listener options', async () => {
@@ -173,23 +176,26 @@ describe('events', () => {
 
 	it('accepts queued listener retry/timeout options', async () => {
 		vi.useFakeTimers();
-		const evt = defineEvent<void>('timeouted');
-		const seen: string[] = [];
-		const listener = defineListener({
-			name: 'timeout-listener',
-			event: evt,
-			queue: 'events',
-			timeout: 1000,
-			attempts: 1,
-			handle: async () => {
-				seen.push('ran');
-			}
-		});
-		registerListeners([listener]);
-		await emit(evt);
-		await vi.runAllTimersAsync();
-		await drainQueue();
-		expect(seen).toEqual(['ran']);
-		vi.useRealTimers();
+		try {
+			const evt = defineEvent<void>('timeouted');
+			const seen: string[] = [];
+			const listener = defineListener({
+				name: 'timeout-listener',
+				event: evt,
+				queue: 'events',
+				timeout: 1000,
+				attempts: 1,
+				handle: async () => {
+					seen.push('ran');
+				}
+			});
+			registerListeners([listener]);
+			await emit(evt);
+			await vi.runAllTimersAsync();
+			await drainQueue();
+			expect(seen).toEqual(['ran']);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });

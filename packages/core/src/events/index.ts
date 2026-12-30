@@ -93,13 +93,11 @@ export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): List
 export function registerListeners(defs: Array<ListenerDef<any>>): () => void {
 	const unsubs = defs.map((def) => {
 		const name = eventName(def.event);
-		const queued = isQueuedListener(def) || listenerJobs.has(`__event_listener__:${def.name}`);
+		const queued = isQueuedListener(def);
 		if (queued) {
-			// ensure job exists (defineListener may not have been called in queued mode by user)
-			if (!listenerJobs.has(`__event_listener__:${def.name}`)) {
-				defineListener(def);
-			}
-			const job = listenerJobs.get(`__event_listener__:${def.name}`)!;
+			const jobName = `__event_listener__:${def.name}`;
+			defineListener(def); // ensures job exists and updates current def
+			const job = listenerJobs.get(jobName)!;
 			return on(name, async (payload) => {
 				await job.dispatch(
 					{ event: name, payload },
@@ -113,6 +111,8 @@ export function registerListeners(defs: Array<ListenerDef<any>>): () => void {
 				);
 			});
 		}
+		// non-queued: ensure any stale queued registration does not hijack this name
+		listenerDefs.delete(`__event_listener__:${def.name}`);
 		return on(name, async (payload) => {
 			await def.handle({ data: payload, event: name });
 		});
@@ -181,7 +181,7 @@ export async function emit(event: EventDef<any> | string, payload?: any): Promis
 			console.error(`[omni] event handler error for '${name}':`, error);
 		}
 	}
-	if (eventListeners.size === 0) listeners.delete(name);
+	if (eventListeners.size === 0 && listeners.get(name) === eventListeners) listeners.delete(name);
 }
 
 /** Remove all listeners for an event (or all events) */
@@ -207,4 +207,5 @@ export const registerEvents = registerListeners;
 export function __resetEventsForTests(): void {
 	listeners.clear();
 	listenerJobs.clear();
+	listenerDefs.clear();
 }
