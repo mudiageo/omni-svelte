@@ -49,6 +49,12 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
 let smtpTransporter: { key: string; transporter: any } | null = null;
 let sesClient: { key: string; client: any; sdk: any } | null = null;
 
+/** @internal test helper */
+export function __resetMailDriversForTests(): void {
+	smtpTransporter = null;
+	sesClient = null;
+}
+
 export async function sendViaResend(
 	message: MailMessage,
 	config: MailProviderConfig
@@ -72,7 +78,8 @@ export async function sendViaResend(
 				? {
 						attachments: message.attachments.map((a) => ({
 							filename: a.filename,
-							content: asBase64(a.content)
+							content: asBase64(a.content),
+							...(a.contentType ? { content_type: a.contentType } : {})
 						}))
 					}
 				: {}),
@@ -93,7 +100,7 @@ export async function sendViaSendGrid(
 	const content: Array<{ type: string; value: string }> = [];
 	if (message.text) content.push({ type: 'text/plain', value: message.text });
 	if (message.html) content.push({ type: 'text/html', value: message.html });
-	if (content.length === 0) content.push({ type: 'text/plain', value: '' });
+	if (content.length === 0) content.push({ type: 'text/plain', value: ' ' });
 	await postJson(
 		config.endpoint ?? 'https://api.sendgrid.com/v3/mail/send',
 		{ Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
@@ -170,19 +177,20 @@ export async function sendViaPostmark(
 export async function sendViaSmtp(message: MailMessage, config: MailProviderConfig): Promise<void> {
 	const smtp = config.smtp;
 	if (!smtp?.host) throw new Error('[omni:mail] smtp provider requires smtp config');
-	let nodemailer: any;
-	try {
-		nodemailer = await import(/* @vite-ignore */ 'nodemailer');
-	} catch {
-		throw new Error('[omni:mail] smtp provider requires optional dependency "nodemailer"');
-	}
 	const key = JSON.stringify({
 		host: smtp.host,
 		port: smtp.port,
 		secure: smtp.secure ?? false,
-		user: smtp.auth?.user ?? null
+		user: smtp.auth?.user ?? null,
+		pass: smtp.auth?.pass ?? null
 	});
 	if (!smtpTransporter || smtpTransporter.key !== key) {
+		let nodemailer: any;
+		try {
+			nodemailer = await import(/* @vite-ignore */ 'nodemailer');
+		} catch {
+			throw new Error('[omni:mail] smtp provider requires optional dependency "nodemailer"');
+		}
 		smtpTransporter = { key, transporter: nodemailer.createTransport(smtp) };
 	}
 	await smtpTransporter.transporter.sendMail({
@@ -205,6 +213,7 @@ export async function sendViaSes(message: MailMessage, config: MailProviderConfi
 	const key = JSON.stringify({
 		region,
 		accessKeyId: config.ses?.accessKeyId ?? null,
+		secretAccessKey: config.ses?.secretAccessKey ?? null,
 		sessionToken: config.ses?.sessionToken ?? null
 	});
 	if (!sesClient || sesClient.key !== key) {
@@ -231,13 +240,15 @@ export async function sendViaSes(message: MailMessage, config: MailProviderConfi
 		sesClient = { key, client, sdk };
 	}
 	const { client, sdk } = sesClient;
+	const cc = recipients(message.cc);
+	const bcc = recipients(message.bcc);
 	await client.send(
 		new sdk.SendEmailCommand({
 			Source: message.from,
 			Destination: {
 				ToAddresses: recipients(message.to),
-				...(message.cc ? { CcAddresses: recipients(message.cc) } : {}),
-				...(message.bcc ? { BccAddresses: recipients(message.bcc) } : {})
+				...(cc.length ? { CcAddresses: cc } : {}),
+				...(bcc.length ? { BccAddresses: bcc } : {})
 			},
 			Message: {
 				Subject: { Data: message.subject, Charset: 'UTF-8' },

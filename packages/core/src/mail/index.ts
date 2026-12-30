@@ -5,7 +5,8 @@ import {
 	sendViaPostmark,
 	sendViaSmtp,
 	sendViaSes,
-	recipients
+	recipients,
+	__resetMailDriversForTests
 } from './drivers.js';
 import type { MailProviderConfig } from './drivers.js';
 export type { SmtpConfig, SesConfig, MailProviderConfig } from './drivers.js';
@@ -78,6 +79,7 @@ export function __resetMailForTests(): void {
 	mailConfig = { provider: 'console', from: 'noreply@localhost' };
 	sentMessages.length = 0;
 	mailJob = null;
+	__resetMailDriversForTests();
 }
 
 /** Test helper */
@@ -153,22 +155,32 @@ function applyDefaults(message: MailMessage): MailMessage {
 	};
 }
 
+function assertNoCrlfFields(message: MailMessage): void {
+	assertNoCrlf('subject', message.subject);
+	assertNoCrlf('from', message.from);
+	assertNoCrlf('replyTo', message.replyTo);
+	for (const addr of recipients(message.to)) assertNoCrlf('to', addr);
+	for (const addr of recipients(message.cc)) assertNoCrlf('cc', addr);
+	for (const addr of recipients(message.bcc)) assertNoCrlf('bcc', addr);
+	for (const [k, v] of Object.entries(message.headers ?? {})) {
+		assertNoCrlf(`header:${k}`, k);
+		assertNoCrlf(`header:${k}`, String(v));
+	}
+	for (const a of message.attachments ?? []) {
+		assertNoCrlf('attachment.filename', a.filename);
+		if (a.contentType) assertNoCrlf('attachment.contentType', a.contentType);
+	}
+}
+
 async function deliver(message: MailMessage): Promise<void> {
 	const msg = normalizeMessage(applyDefaults(message));
-	assertNoCrlf('subject', msg.subject);
-	assertNoCrlf('from', msg.from);
-	assertNoCrlf('replyTo', msg.replyTo);
+	assertNoCrlfFields(msg);
 	const provider = mailConfig.provider ?? 'console';
-	const retain = provider === 'console' || provider === 'log';
+	const retain = (provider === 'console' || provider === 'log') && !mailConfig.driver;
 
 	if (mailConfig.driver) {
-		if (retain) sentMessages.push(msg);
 		await mailConfig.driver(msg);
 		return;
-	}
-
-	if (retain) {
-		sentMessages.push(msg);
 	}
 
 	switch (provider) {
@@ -188,18 +200,24 @@ ${msg.html}`
 						: ''
 				}`
 			);
+			if (retain) sentMessages.push(msg);
 			return;
 		}
 		case 'resend':
-			return sendViaResend(msg, mailConfig);
+			await sendViaResend(msg, mailConfig);
+			return;
 		case 'sendgrid':
-			return sendViaSendGrid(msg, mailConfig);
+			await sendViaSendGrid(msg, mailConfig);
+			return;
 		case 'postmark':
-			return sendViaPostmark(msg, mailConfig);
+			await sendViaPostmark(msg, mailConfig);
+			return;
 		case 'smtp':
-			return sendViaSmtp(msg, mailConfig);
+			await sendViaSmtp(msg, mailConfig);
+			return;
 		case 'ses':
-			return sendViaSes(msg, mailConfig);
+			await sendViaSes(msg, mailConfig);
+			return;
 		default:
 			throw new Error(`[omni:mail] unknown provider '${provider}'`);
 	}
@@ -312,9 +330,12 @@ export async function sendTemplate(options: {
 	data?: Record<string, any>;
 }): Promise<void> {
 	let html = options.template;
-	if (options.data) {
-		html = html.replace(/{{\s*([\w.-]+)\s*}}/g, (_, k) => String(options.data?.[k] ?? ''));
-	}
+	const data = options.data ?? {};
+	html = html.replace(/{{\s*([\w.-]+)\s*}}/g, (_, k) => {
+		if (!Object.hasOwn(data, k)) return '';
+		const value = (data as any)[k];
+		return escapeHtml(String(value ?? ''));
+	});
 	await send({ to: options.to, subject: options.subject, html });
 }
 
