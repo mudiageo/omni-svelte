@@ -341,9 +341,9 @@ export async function sendTemplate(options: {
 
 // Auth email helpers (used by auth flows). Zero-config console provider makes these safe.
 export async function sendResetPasswordEmail(
-	user: any,
+	user: { email: string },
 	url: string,
-	_request?: any
+	_request?: unknown
 ): Promise<void> {
 	await send({
 		to: user.email,
@@ -353,7 +353,11 @@ export async function sendResetPasswordEmail(
 	});
 }
 
-export async function sendVerificationEmail(user: any, url: string, _request?: any): Promise<void> {
+export async function sendVerificationEmail(
+	user: { email: string },
+	url: string,
+	_request?: unknown
+): Promise<void> {
 	await send({
 		to: user.email,
 		subject: 'Verify Your Email',
