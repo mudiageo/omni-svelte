@@ -1,4 +1,5 @@
 import { defineJob, type JobHandle } from '../queue/index.js';
+import type { Duration, JobDefinition } from '../queue/types.js';
 
 /**
  * Omni Events - typed event bus with optional queued listeners.
@@ -27,10 +28,10 @@ export interface ListenerContext<TPayload = any> {
 
 export interface ListenerOptions {
 	queue?: string;
-	delay?: string | number;
+	delay?: Duration;
 	attempts?: number;
-	backoff?: number | { type?: 'fixed' | 'exponential'; delay: string | number };
-	timeout?: string | number;
+	backoff?: JobDefinition<any, any>['backoff'];
+	timeout?: Duration;
 }
 
 export interface ListenerDef<TPayload = any> extends ListenerOptions {
