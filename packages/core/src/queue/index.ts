@@ -190,6 +190,7 @@ async function drainLoop(): Promise<void> {
 					wakes.delete(wake);
 					resolve();
 				}, waitMs);
+				(t as any)?.unref?.();
 				wake = () => {
 					clearTimeout(t);
 					wakes.delete(wake);

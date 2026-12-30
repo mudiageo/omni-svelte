@@ -242,12 +242,16 @@ export class DatabaseQueueDriver {
 				const inserted = await this.db.execute(
 					`INSERT INTO omni_cron_runs (key, ran_at) VALUES (${esc(key)},${esc(now)}) ON CONFLICT(key) DO NOTHING`
 				);
-				if (countOf(inserted) > 0) return true;
-				// Lost race: another worker inserted first; only claim if slot is now stale.
+				const insertedCount = countOf(inserted);
+				if (insertedCount > 0) return true;
+				// Lost race or unknown affected count: check row state.
 				const raced = asRows(
 					await this.db.execute(`SELECT ran_at FROM omni_cron_runs WHERE key=${esc(key)}`)
 				)[0];
-				if (!raced?.ran_at || String(raced.ran_at) <= cutoff) {
+				const ranAt = raced?.ran_at ?? raced?.[0];
+				if (!ranAt) return insertedCount === 0 ? true : false;
+				if (String(ranAt) === now) return true;
+				if (String(ranAt) <= cutoff) {
 					const retried = await this.db.execute(
 						`UPDATE omni_cron_runs SET ran_at=${esc(now)} WHERE key=${esc(key)} AND ran_at <= ${esc(cutoff)}`
 					);
