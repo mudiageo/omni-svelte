@@ -34,12 +34,20 @@ function parseAddress(value?: string): { email: string; name?: string } | undefi
 	return { email: value.trim() };
 }
 
+function asBase64(content: string | Buffer): string {
+	if (typeof content === 'string') return Buffer.from(content).toString('base64');
+	return Buffer.from(content).toString('base64');
+}
+
 async function postJson(url: string, headers: Record<string, string>, body: unknown, name: string) {
 	const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
 	if (!res.ok) {
 		throw new Error(`[omni:mail] ${name} failed: ${res.status} ${await res.text()}`);
 	}
 }
+
+let smtpTransporter: { key: string; transporter: any } | null = null;
+let sesClient: { key: string; client: any; sdk: any } | null = null;
 
 export async function sendViaResend(
 	message: MailMessage,
@@ -59,7 +67,18 @@ export async function sendViaResend(
 			reply_to: message.replyTo,
 			cc: message.cc,
 			bcc: message.bcc,
-			...(message.headers ? { headers: message.headers } : {})
+			...(message.headers ? { headers: message.headers } : {}),
+			...(message.attachments?.length
+				? {
+						attachments: message.attachments.map((a) => ({
+							filename: a.filename,
+							content: asBase64(a.content)
+						}))
+					}
+				: {}),
+			...(message.tags?.length
+				? { tags: message.tags.map((value) => ({ name: 'tag', value })) }
+				: {})
 		},
 		'resend'
 	);
@@ -94,7 +113,18 @@ export async function sendViaSendGrid(
 			subject: message.subject,
 			content,
 			...(message.replyTo ? { reply_to: parseAddress(message.replyTo) } : {}),
-			...(message.headers ? { headers: message.headers } : {})
+			...(message.headers ? { headers: message.headers } : {}),
+			...(message.attachments?.length
+				? {
+						attachments: message.attachments.map((a) => ({
+							content: asBase64(a.content),
+							filename: a.filename,
+							...(a.contentType ? { type: a.contentType } : {}),
+							disposition: 'attachment'
+						}))
+					}
+				: {}),
+			...(message.tags?.length ? { categories: message.tags } : {})
 		},
 		'sendgrid'
 	);
@@ -122,7 +152,16 @@ export async function sendViaPostmark(
 			Headers: message.headers
 				? Object.entries(message.headers).map(([Name, Value]) => ({ Name, Value }))
 				: undefined,
-			Metadata: message.tags ? { tags: message.tags.join(',') } : undefined
+			...(message.tags?.length ? { Tag: message.tags[0] } : {}),
+			...(message.attachments?.length
+				? {
+						Attachments: message.attachments.map((a) => ({
+							Name: a.filename,
+							Content: asBase64(a.content),
+							ContentType: a.contentType ?? 'application/octet-stream'
+						}))
+					}
+				: {})
 		},
 		'postmark'
 	);
@@ -137,8 +176,16 @@ export async function sendViaSmtp(message: MailMessage, config: MailProviderConf
 	} catch {
 		throw new Error('[omni:mail] smtp provider requires optional dependency "nodemailer"');
 	}
-	const transporter = nodemailer.createTransport(smtp);
-	await transporter.sendMail({
+	const key = JSON.stringify({
+		host: smtp.host,
+		port: smtp.port,
+		secure: smtp.secure ?? false,
+		user: smtp.auth?.user ?? null
+	});
+	if (!smtpTransporter || smtpTransporter.key !== key) {
+		smtpTransporter = { key, transporter: nodemailer.createTransport(smtp) };
+	}
+	await smtpTransporter.transporter.sendMail({
 		from: message.from,
 		to: message.to,
 		subject: message.subject,
@@ -155,24 +202,35 @@ export async function sendViaSmtp(message: MailMessage, config: MailProviderConf
 export async function sendViaSes(message: MailMessage, config: MailProviderConfig): Promise<void> {
 	const region = config.ses?.region ?? (globalThis as any).process?.env?.AWS_REGION;
 	if (!region) throw new Error('[omni:mail] ses provider requires ses.region or AWS_REGION');
-	let sdk: any;
-	try {
-		sdk = await import(/* @vite-ignore */ '@aws-sdk/client-ses');
-	} catch {
-		throw new Error('[omni:mail] ses provider requires optional dependency "@aws-sdk/client-ses"');
-	}
-	const client = new sdk.SESClient({
+	const key = JSON.stringify({
 		region,
-		...(config.ses?.accessKeyId
-			? {
-					credentials: {
-						accessKeyId: config.ses.accessKeyId,
-						secretAccessKey: config.ses.secretAccessKey,
-						...(config.ses.sessionToken ? { sessionToken: config.ses.sessionToken } : {})
-					}
-				}
-			: {})
+		accessKeyId: config.ses?.accessKeyId ?? null,
+		sessionToken: config.ses?.sessionToken ?? null
 	});
+	if (!sesClient || sesClient.key !== key) {
+		let sdk: any;
+		try {
+			sdk = await import(/* @vite-ignore */ '@aws-sdk/client-ses');
+		} catch {
+			throw new Error(
+				'[omni:mail] ses provider requires optional dependency "@aws-sdk/client-ses"'
+			);
+		}
+		const client = new sdk.SESClient({
+			region,
+			...(config.ses?.accessKeyId
+				? {
+						credentials: {
+							accessKeyId: config.ses.accessKeyId,
+							secretAccessKey: config.ses.secretAccessKey,
+							...(config.ses.sessionToken ? { sessionToken: config.ses.sessionToken } : {})
+						}
+					}
+				: {})
+		});
+		sesClient = { key, client, sdk };
+	}
+	const { client, sdk } = sesClient;
 	await client.send(
 		new sdk.SendEmailCommand({
 			Source: message.from,

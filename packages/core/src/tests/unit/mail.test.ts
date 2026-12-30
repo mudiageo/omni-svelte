@@ -42,6 +42,25 @@ describe('mail', () => {
 		expect(getSentMessages()[0].subject).toBe('Later');
 	});
 
+	it('respects mailable queue and revives queued buffer attachments', async () => {
+		const report = defineMailable<{ email: string }>({
+			name: 'report',
+			queue: 'mail',
+			build: ({ email }) => ({
+				to: email,
+				subject: 'Report',
+				text: 'hi',
+				attachments: [{ filename: 'a.txt', content: Buffer.from('hello') }]
+			})
+		});
+
+		await report.queue({ email: 'a@example.com' });
+		await drainQueue();
+		const msg = getSentMessages().at(-1)!;
+		expect(msg.subject).toBe('Report');
+		expect(String(msg.attachments?.[0].content)).toBe('hello');
+	});
+
 	it('auth helper sends without throwing', async () => {
 		await sendResetPasswordEmail({ email: 'user@example.com' }, 'https://example.com/reset');
 		expect(getSentMessages()[0].to).toBe('user@example.com');

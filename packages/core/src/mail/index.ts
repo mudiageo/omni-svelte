@@ -49,9 +49,17 @@ export interface Mailable<TInput = void> {
 	build: (input: TInput) => MailMessage | Promise<MailMessage>;
 }
 
+export interface MailableInstance {
+	__mailable: true;
+	name: string;
+	queue?: string | null;
+	build: () => Promise<MailMessage>;
+}
+
 export interface MailableBuilder<TInput = void> {
-	(input: TInput): { __mailable: true; name: string; build: () => Promise<MailMessage> };
+	(input: TInput): MailableInstance;
 	def: Mailable<TInput>;
+	queue: (input: TInput, options?: { delay?: string | number; queue?: string }) => Promise<void>;
 }
 
 let mailConfig: MailConfig = { provider: 'console', from: 'noreply@localhost' };
@@ -84,9 +92,13 @@ export function defineMailable<TInput = void>(def: Mailable<TInput>): MailableBu
 	const builder = ((input: TInput) => ({
 		__mailable: true as const,
 		name: def.name,
+		queue: def.queue,
 		build: () => Promise.resolve(def.build(input))
 	})) as MailableBuilder<TInput>;
 	builder.def = def;
+	builder.queue = async (input: TInput, options?: { delay?: string | number; queue?: string }) => {
+		await mail().later(builder(input), options);
+	};
 	return builder;
 }
 
@@ -107,6 +119,32 @@ function assertNoCrlf(name: string, value: string | undefined): void {
 	}
 }
 
+function reviveAttachmentContent(content: any): string | Buffer {
+	if (
+		content &&
+		typeof content === 'object' &&
+		content.type === 'Buffer' &&
+		Array.isArray(content.data)
+	) {
+		return Buffer.from(content.data);
+	}
+	return content;
+}
+
+function normalizeMessage(message: MailMessage): MailMessage {
+	return {
+		...message,
+		...(message.attachments
+			? {
+					attachments: message.attachments.map((a) => ({
+						...a,
+						content: reviveAttachmentContent(a.content as any)
+					}))
+				}
+			: {})
+	};
+}
+
 function applyDefaults(message: MailMessage): MailMessage {
 	return {
 		...message,
@@ -116,7 +154,7 @@ function applyDefaults(message: MailMessage): MailMessage {
 }
 
 async function deliver(message: MailMessage): Promise<void> {
-	const msg = applyDefaults(message);
+	const msg = normalizeMessage(applyDefaults(message));
 	assertNoCrlf('subject', msg.subject);
 	assertNoCrlf('from', msg.from);
 	assertNoCrlf('replyTo', msg.replyTo);
@@ -234,12 +272,19 @@ export function mail() {
 			});
 		},
 		async later(
-			input: MailMessage | { __mailable: true; build: () => Promise<MailMessage>; name?: string },
+			input:
+				| MailMessage
+				| {
+						__mailable: true;
+						build: () => Promise<MailMessage>;
+						name?: string;
+						queue?: string | null;
+				  },
 			options?: { delay?: string | number; queue?: string }
 		) {
 			const built = '__mailable' in input ? await input.build() : input;
-			const queue =
-				options?.queue ?? ('__mailable' in input && (input as any).name ? undefined : undefined);
+			const mailableQueue =
+				'__mailable' in input ? ((input as any).queue as string | null | undefined) : undefined;
 			const finalMsg: MailMessage = {
 				...built,
 				...(msg.from ? { from: msg.from } : {}),
@@ -253,7 +298,7 @@ export function mail() {
 			};
 			await getMailJob().dispatch({ message: finalMsg } as any, {
 				delay: options?.delay,
-				queue: options?.queue
+				queue: options?.queue ?? mailableQueue ?? undefined
 			});
 		}
 	};
@@ -303,7 +348,7 @@ export async function sendMagicLink(
 	await send({
 		to: data.email,
 		subject: 'Your Magic Link',
-		html: `<h1>Sign In</h1><p>Click the link below to sign in:</p><p><a href="${data.url}">${data.url}</a></p>`,
+		html: `<h1>Sign In</h1><p>Click the link below to sign in:</p><p><a href="${escapeHtml(data.url)}">${escapeHtml(data.url)}</a></p>`,
 		text: `Sign in: ${data.url}`
 	});
 }
@@ -315,7 +360,7 @@ export async function sendVerificationOTP(
 	await send({
 		to: data.email,
 		subject: 'Your Verification Code',
-		html: `<h1>Verification Code</h1><p>Your code is: <strong>${data.otp}</strong></p><p>This code expires in 5 minutes.</p>`,
+		html: `<h1>Verification Code</h1><p>Your code is: <strong>${escapeHtml(data.otp)}</strong></p><p>This code expires in 5 minutes.</p>`,
 		text: `Your verification code: ${data.otp}`
 	});
 }
