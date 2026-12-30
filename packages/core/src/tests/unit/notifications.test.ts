@@ -422,4 +422,38 @@ describe('notifications (review fixes)', () => {
 		expect(await store.get('u1')).toEqual({ disabled: ['sms'], channels: { alert: ['mail'] } });
 		sqlite.close();
 	});
+	it('surfaces default webhook fetch failures and supports unread helpers', async () => {
+		const { configureNotifications, NotificationDeliveryError } =
+			await import('../../notifications/index.js');
+		const fetchMock = vi.fn(async () => ({ ok: false, status: 500 }));
+		(globalThis as any).fetch = fetchMock;
+		configureNotifications({ storage: 'memory' });
+
+		const bad = defineNotification<Record<string, never>, { id: string }>({
+			name: 'bad-hook',
+			via: () => ['webhook'],
+			webhook: () => ({ url: 'https://example.test/hook', payload: { ok: true } })
+		});
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await expect(notify({ id: 'u1' }, bad({}))).resolves.toBeNull();
+		expect(fetchMock).toHaveBeenCalled();
+		expect(warn).toHaveBeenCalled();
+		warn.mockRestore();
+
+		const n = defineNotification<{ msg: string }, { id: string }>({
+			name: 'db-note',
+			database: ({ data }) => ({ title: data.msg })
+		});
+		await notify({ id: 'u2' }, n({ msg: 'A' }));
+		await notify({ id: 'u2' }, n({ msg: 'B' }));
+		const unread = notifications.for('u2').unread();
+		expect((await unread.get()).length).toBe(2);
+		expect(await unread.count()).toBe(2);
+		await markAllRead('u2');
+		expect(await unread.count()).toBe(0);
+
+		const err = new NotificationDeliveryError(['mail']);
+		expect(err.name).toBe('NotificationDeliveryError');
+		expect(err.channels).toEqual(['mail']);
+	});
 });
