@@ -402,4 +402,24 @@ describe('notifications (review fixes)', () => {
 			expect.objectContaining({ token: 'tok', title: 'Hi', body: 'Body' })
 		);
 	});
+
+	it('DB preference store reads/writes preferences', async () => {
+		const { DatabaseSync } = await import('node:sqlite');
+		const { DatabaseNotificationPreferenceStore } = await import('../../notifications/index.js');
+		const sqlite = new DatabaseSync(':memory:');
+		const store = new DatabaseNotificationPreferenceStore(
+			{
+				async execute(sql: string) {
+					if (/^SELECT/i.test(sql.trim())) return sqlite.prepare(sql).all();
+					sqlite.exec(sql);
+					return [];
+				}
+			},
+			'prefs'
+		);
+		expect(await store.get('u1')).toBeNull();
+		await store.set('u1', { disabled: ['sms'], channels: { alert: ['mail'] } });
+		expect(await store.get('u1')).toEqual({ disabled: ['sms'], channels: { alert: ['mail'] } });
+		sqlite.close();
+	});
 });
