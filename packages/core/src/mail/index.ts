@@ -369,7 +369,7 @@ export async function sendVerificationEmail(
 
 export async function sendMagicLink(
 	data: { email: string; token: string; url: string },
-	_request?: any
+	_request?: unknown
 ): Promise<void> {
 	await send({
 		to: data.email,
@@ -381,7 +381,7 @@ export async function sendMagicLink(
 
 export async function sendVerificationOTP(
 	data: { email: string; otp: string; type: string },
-	_request?: any
+	_request?: unknown
 ): Promise<void> {
 	await send({
 		to: data.email,
