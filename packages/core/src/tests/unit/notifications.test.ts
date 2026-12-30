@@ -456,4 +456,41 @@ describe('notifications (review fixes)', () => {
 		expect(err.name).toBe('NotificationDeliveryError');
 		expect(err.channels).toEqual(['mail']);
 	});
+	it('retries failed channels with DB storage and returns record', async () => {
+		const { DatabaseSync } = await import('node:sqlite');
+		const { configureNotifications } = await import('../../notifications/index.js');
+		const sqlite = new DatabaseSync(':memory:');
+		let attempts = 0;
+		configureNotifications({
+			storage: 'database',
+			database: {
+				async execute(sql: string) {
+					if (/^(SELECT|UPDATE .* RETURNING)/i.test(sql.trim())) return sqlite.prepare(sql).all();
+					sqlite.exec(sql);
+					return [];
+				}
+			},
+			attempts: 2,
+			backoff: 0,
+			channels: {
+				sms: async () => {
+					attempts++;
+					if (attempts < 2) throw new Error('temporary');
+				}
+			}
+		});
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const n = defineNotification<{ msg: string }, { id: string; phone: string }>({
+			name: 'db-retry',
+			via: () => ['database', 'sms'],
+			database: ({ data }) => ({ title: data.msg }),
+			sms: ({ user, data }) => ({ to: user.phone, text: data.msg })
+		});
+		const rec = await notify({ id: 'u1', phone: '+1' }, n({ msg: 'Hi' }));
+		expect(rec?.title).toBe('Hi');
+		expect(attempts).toBe(2);
+		expect((await notifications.for('u1').get()).length).toBe(1);
+		warn.mockRestore();
+		sqlite.close();
+	});
 });
