@@ -88,14 +88,15 @@ export interface NotificationDef<TInput = void, TUser = any> {
 	) => { url: string; payload?: any; headers?: Record<string, string> } | Promise<any>;
 }
 
-export interface BuiltNotification<TUser = any> {
+export interface BuiltNotification<TUser = any, TInput = unknown> {
 	__notification: true;
 	name: string;
+	input: TInput;
 	run: (user: TUser) => Promise<NotificationRecord | null>;
 }
 
 export interface NotificationBuilder<TInput = void, TUser = any> {
-	(input: TInput): BuiltNotification<TUser>;
+	(input: TInput): BuiltNotification<TUser, TInput>;
 	def: NotificationDef<TInput, TUser>;
 }
 
@@ -152,8 +153,20 @@ let notificationConfig: NotificationConfig = { storage: 'memory' };
 let dbStore: NotificationDatabaseStore | null = null;
 const store: NotificationRecord[] = [];
 const recentById = new Map<string, NotificationRecord>();
-const deliveredChannels = new Map<string, Set<NotificationChannel>>();
+const deliveredChannels = new Map<string, { channels: Set<NotificationChannel>; at: number }>();
 const notificationDefs = new Map<string, NotificationDef<any, any>>();
+
+function gcDeliveredChannels(now = Date.now()) {
+	// best-effort cleanup for exhausted/retried deliveries; prevents unbounded growth
+	for (const [id, entry] of deliveredChannels) {
+		if (now - entry.at > 60 * 60 * 1000) deliveredChannels.delete(id);
+	}
+	while (deliveredChannels.size > 2000) {
+		const first = deliveredChannels.keys().next().value;
+		if (!first) break;
+		deliveredChannels.delete(first);
+	}
+}
 
 export function configureNotifications(next: NotificationConfig): void {
 	notificationConfig = { ...notificationConfig, ...next };
@@ -268,93 +281,125 @@ async function deliverNotification<TInput, TUser>(
 	}
 
 	const tasks: Array<Promise<void>> = [];
-	if (via.includes('mail') && def.mail) {
-		tasks.push(
-			isolate('mail', async () => {
-				const msg = await def.mail!({ data: input, user });
-				const to = msg.to ?? (user as any)?.email;
-				if (to) await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
-				return 'mail';
-			}).then((ok) => ok && succeeded.add('mail'))
-		);
+
+	if (via.includes('mail')) {
+		if (!def.mail) {
+			console.warn(`[omni:notification] '${def.name}' has no mail handler; skipping mail channel`);
+			succeeded.add('mail');
+		} else {
+			tasks.push(
+				isolate('mail', async () => {
+					const msg = await def.mail!({ data: input, user });
+					const to = msg.to ?? (user as any)?.email;
+					if (!to) {
+						console.warn(`[omni:notification] '${def.name}' mail missing recipient; skipping`);
+						return;
+					}
+					await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
+				}).then((ok) => {
+					if (ok) succeeded.add('mail');
+				})
+			);
+		}
 	}
-	if (via.includes('sms') && def.sms) {
-		tasks.push(
-			isolate('sms', async () => {
-				const msg = await def.sms!({ data: input, user });
-				const to = msg.to ?? (user as any)?.phone ?? 'unknown';
-				if (adapters.sms) await adapters.sms({ to, text: msg.text });
-				else console.log(`[omni:sms] to=${to} ${msg.text}`);
-				return 'sms';
-			}).then((ok) => ok && succeeded.add('sms'))
-		);
+	if (via.includes('sms')) {
+		if (!def.sms) {
+			console.warn(`[omni:notification] '${def.name}' has no sms handler; skipping sms channel`);
+			succeeded.add('sms');
+		} else {
+			tasks.push(
+				isolate('sms', async () => {
+					const msg = await def.sms!({ data: input, user });
+					const to = msg.to ?? (user as any)?.phone ?? 'unknown';
+					if (adapters.sms) await adapters.sms({ to, text: msg.text });
+					else console.log(`[omni:sms] to=${to} ${msg.text}`);
+				}).then((ok) => {
+					if (ok) succeeded.add('sms');
+				})
+			);
+		}
 	}
-	if (via.includes('push') && def.push) {
-		tasks.push(
-			isolate('push', async () => {
-				const msg = await def.push!({ data: input, user });
-				if (adapters.push) await adapters.push(msg);
-				else console.log(`[omni:push] ${msg.title}${msg.body ? ` - ${msg.body}` : ''}`);
-				return 'push';
-			}).then((ok) => ok && succeeded.add('push'))
-		);
+	if (via.includes('push')) {
+		if (!def.push) {
+			console.warn(`[omni:notification] '${def.name}' has no push handler; skipping push channel`);
+			succeeded.add('push');
+		} else {
+			tasks.push(
+				isolate('push', async () => {
+					const msg = await def.push!({ data: input, user });
+					if (adapters.push) await adapters.push(msg);
+					else console.log(`[omni:push] ${msg.title}${msg.body ? ` - ${msg.body}` : ''}`);
+				}).then((ok) => {
+					if (ok) succeeded.add('push');
+				})
+			);
+		}
 	}
-	if (via.includes('slack') && def.slack) {
-		tasks.push(
-			isolate('slack', async () => {
-				const msg = await def.slack!({ data: input, user });
-				if (adapters.slack) await adapters.slack(msg);
-				else if (msg.webhookUrl) {
-					await fetch(msg.webhookUrl, {
-						method: 'POST',
-						headers: { 'content-type': 'application/json' },
-						body: JSON.stringify({ text: msg.text })
-					});
-				} else {
-					const url = msg.webhookUrl;
-					if (url) {
-						const res = await fetch(url, {
+	if (via.includes('slack')) {
+		if (!def.slack) {
+			console.warn(
+				`[omni:notification] '${def.name}' has no slack handler; skipping slack channel`
+			);
+			succeeded.add('slack');
+		} else {
+			tasks.push(
+				isolate('slack', async () => {
+					const msg = await def.slack!({ data: input, user });
+					if (adapters.slack) {
+						await adapters.slack(msg);
+						return;
+					}
+					if (msg.webhookUrl) {
+						const res = await fetch(msg.webhookUrl, {
 							method: 'POST',
 							headers: { 'content-type': 'application/json' },
 							body: JSON.stringify({ text: msg.text })
 						});
 						if (!res.ok) throw new Error(`[omni:notification:slack] failed (${res.status})`);
-					} else {
-						console.log(`[omni:slack] ${msg.text}`);
+						return;
 					}
-				}
-				return 'slack';
-			}).then((ok) => ok && succeeded.add('slack'))
-		);
+					console.log(`[omni:slack] ${msg.text}`);
+				}).then((ok) => {
+					if (ok) succeeded.add('slack');
+				})
+			);
+		}
 	}
-	if (via.includes('webhook') && def.webhook) {
-		tasks.push(
-			isolate('webhook', async () => {
-				const msg = await def.webhook!({ data: input, user });
-				if (adapters.webhook) await adapters.webhook(msg);
-				else {
-					await fetch(msg.url, {
+	if (via.includes('webhook')) {
+		if (!def.webhook) {
+			console.warn(
+				`[omni:notification] '${def.name}' has no webhook handler; skipping webhook channel`
+			);
+			succeeded.add('webhook');
+		} else {
+			tasks.push(
+				isolate('webhook', async () => {
+					const msg = await def.webhook!({ data: input, user });
+					if (adapters.webhook) {
+						await adapters.webhook(msg);
+						return;
+					}
+					const res = await fetch(msg.url, {
 						method: 'POST',
 						headers: { 'content-type': 'application/json', ...(msg.headers ?? {}) },
 						body: JSON.stringify(msg.payload ?? {})
 					});
-				}
-				return 'webhook';
-			}).then((ok) => ok && succeeded.add('webhook'))
-		);
+					if (!res.ok) throw new Error(`[omni:notification:webhook] failed (${res.status})`);
+				}).then((ok) => {
+					if (ok) succeeded.add('webhook');
+				})
+			);
+		}
 	}
 	await Promise.all(tasks);
 	const failed = baseVia.filter((c) => !succeeded.has(c));
 	if (failed.length && opts.throwOnFailure) {
-		deliveredChannels.set(notificationId, succeeded);
-		// cap memory
-		if (deliveredChannels.size > 2000) {
-			const first = deliveredChannels.keys().next().value;
-			if (first) deliveredChannels.delete(first);
-		}
+		deliveredChannels.set(notificationId, { channels: succeeded, at: Date.now() });
+		gcDeliveredChannels();
 		throw new NotificationDeliveryError(failed);
 	}
 	deliveredChannels.delete(notificationId);
+	gcDeliveredChannels();
 	return record;
 }
 
@@ -376,7 +421,7 @@ function getDeliveryJob() {
 				if (!def) throw new Error(`No notification definition for '${payload.name}'`);
 				await deliverNotification(def, payload.input, payload.user, {
 					notificationId: payload.notificationId,
-					skipChannels: deliveredChannels.get(payload.notificationId),
+					skipChannels: deliveredChannels.get(payload.notificationId)?.channels,
 					throwOnFailure: true
 				});
 			}
@@ -385,15 +430,15 @@ function getDeliveryJob() {
 	return deliveryJob;
 }
 
-export async function notify<TUser>(
+export async function notify<TUser, TInput>(
 	user: TUser,
-	notification: BuiltNotification<TUser>
+	notification: BuiltNotification<TUser, TInput>
 ): Promise<NotificationRecord | null> {
 	const attempts = notificationConfig.attempts ?? 1;
 	if (attempts <= 1) return notification.run(user);
 	const notificationId = makeId();
 	const job = await getDeliveryJob().dispatch(
-		{ name: notification.name, input: (notification as any).input, user, notificationId } as any,
+		{ name: notification.name, input: notification.input, user, notificationId } as DeliveryPayload,
 		{
 			attempts,
 			backoff: notificationConfig.backoff ?? 1000,
@@ -406,17 +451,20 @@ export async function notify<TUser>(
 		if (current && (current.status === 'completed' || current.status === 'failed')) break;
 		await new Promise((r) => setTimeout(r, 10));
 	}
-	return recentById.get(notificationId) ?? store.find((r) => r.id === notificationId) ?? null;
+	const cached = recentById.get(notificationId) ?? store.find((r) => r.id === notificationId);
+	if (cached) return cached;
+	if (dbStore) return dbStore.get(notificationId);
+	return null;
 }
 
-notify.later = async <TUser>(
+notify.later = async <TUser, TInput>(
 	user: TUser,
-	notification: BuiltNotification<TUser>,
+	notification: BuiltNotification<TUser, TInput>,
 	options?: { delay?: string | number; queue?: string }
 ) => {
 	const notificationId = makeId();
 	await getDeliveryJob().dispatch(
-		{ name: notification.name, input: (notification as any).input, user, notificationId } as any,
+		{ name: notification.name, input: notification.input, user, notificationId } as DeliveryPayload,
 		{
 			...options,
 			queue: options?.queue ?? notificationConfig.queue,
@@ -475,12 +523,14 @@ export const notifications = {
 export async function markRead(notificationId: string): Promise<void> {
 	if (dbStore) {
 		await dbStore.markRead(notificationId);
-		const idx = store.findIndex((n) => n.id === notificationId);
-		if (idx >= 0) store[idx] = { ...store[idx], readAt: new Date() };
+		const cached = recentById.get(notificationId);
+		if (cached && !cached.readAt) recentById.set(notificationId, { ...cached, readAt: new Date() });
 		return;
 	}
 	const n = store.find((x) => x.id === notificationId);
 	if (n && !n.readAt) n.readAt = new Date();
+	const cached = recentById.get(notificationId);
+	if (cached && !cached.readAt) recentById.set(notificationId, { ...cached, readAt: new Date() });
 }
 
 export async function markAllRead(userId: string): Promise<void> {
@@ -488,10 +538,14 @@ export async function markAllRead(userId: string): Promise<void> {
 	if (dbStore) {
 		await dbStore.markAllRead(id);
 		const now = new Date();
-		for (const n of store) if (n.notifiableId === id && !n.readAt) n.readAt = now;
+		for (const [k, n] of recentById)
+			if (n.notifiableId === id && !n.readAt) recentById.set(k, { ...n, readAt: now });
 		return;
 	}
-	for (const n of store) if (n.notifiableId === id && !n.readAt) n.readAt = new Date();
+	const now = new Date();
+	for (const n of store) if (n.notifiableId === id && !n.readAt) n.readAt = now;
+	for (const [k, n] of recentById)
+		if (n.notifiableId === id && !n.readAt) recentById.set(k, { ...n, readAt: now });
 }
 
 export function getNotificationStore(): readonly NotificationRecord[] {

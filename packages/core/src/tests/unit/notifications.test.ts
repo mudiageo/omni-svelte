@@ -355,3 +355,51 @@ describe('notifications (channel adapters)', () => {
 		expect(calls[0].init.headers.Authorization).toBe('Bearer token-1');
 	});
 });
+
+describe('notifications (review fixes)', () => {
+	beforeEach(() => {
+		__resetNotificationsForTests();
+		__resetQueueForTests();
+		__resetMailForTests();
+		configureQueue({ driver: 'memory' });
+		configureMail({ provider: 'console', from: 'noreply@example.com' });
+	});
+	afterEach(() => {
+		__resetNotificationsForTests();
+		vi.restoreAllMocks();
+		delete (globalThis as any).fetch;
+	});
+
+	it('skips missing handlers and supports default fetch channels', async () => {
+		const { configureNotifications } = await import('../../notifications/index.js');
+		const fetchMock = vi.fn(async () => ({ ok: true, status: 200 }));
+		(globalThis as any).fetch = fetchMock;
+		configureNotifications({ storage: 'memory' });
+		const n = defineNotification<Record<string, never>, { id: string }>({
+			name: 'hooked',
+			via: () => ['webhook', 'slack', 'sms'],
+			webhook: () => ({ url: 'https://example.test/hook', payload: { ok: true } }),
+			slack: () => ({ webhookUrl: 'https://example.test/slack', text: 'hi' })
+		});
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await notify({ id: 'u1' }, n({}));
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(warn).toHaveBeenCalled();
+		warn.mockRestore();
+	});
+
+	it('pushAdapter delivers via webpush-style send', async () => {
+		const { configureNotifications, pushAdapter } = await import('../../notifications/index.js');
+		const send = vi.fn(async () => {});
+		configureNotifications({ storage: 'memory', channels: { push: pushAdapter({ send } as any) } });
+		const n = defineNotification<Record<string, never>, { id: string; pushToken: string }>({
+			name: 'pushy',
+			via: () => ['push'],
+			push: ({ user }) => ({ token: user.pushToken, title: 'Hi', body: 'Body' })
+		});
+		await notify({ id: 'u1', pushToken: 'tok' }, n({}));
+		expect(send).toHaveBeenCalledWith(
+			expect.objectContaining({ token: 'tok', title: 'Hi', body: 'Body' })
+		);
+	});
+});

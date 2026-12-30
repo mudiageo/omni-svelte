@@ -77,14 +77,21 @@ export class NotificationDatabaseStore {
 		}
 	}
 
+	async get(id: string): Promise<NotificationRecord | null> {
+		await this.init();
+		const res = await this.db.execute(`SELECT * FROM ${this.table} WHERE id=${esc(id)} LIMIT 1`);
+		const row = asRows(res)[0];
+		return row ? toRecord(row) : null;
+	}
+
 	async list(
 		notifiableId: string,
 		opts: { unreadOnly?: boolean; page?: number; perPage?: number } = {}
 	) {
 		await this.init();
 		const filter = opts.unreadOnly ? ' AND read_at IS NULL' : '';
-		const page = opts.page ?? 1;
-		const perPage = opts.perPage ?? 20;
+		const page = Math.max(1, Math.floor(opts.page ?? 1));
+		const perPage = Math.min(200, Math.max(1, Math.floor(opts.perPage ?? 20)));
 		const offset = (page - 1) * perPage;
 		const countRes = asRows(
 			await this.db.execute(
