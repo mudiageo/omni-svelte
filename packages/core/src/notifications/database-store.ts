@@ -1,5 +1,9 @@
 import type { NotificationChannel, NotificationRecord } from './index.js';
-import { getNotificationsSchemaSQL, NOTIFICATIONS_TABLE } from './schema.js';
+import {
+	getNotificationsSchemaSQL,
+	NOTIFICATIONS_TABLE,
+	type NotificationSchemaDialect
+} from './schema.js';
 
 export interface NotificationDatabaseAdapter {
 	execute(sql: string): Promise<any>;
@@ -47,18 +51,25 @@ function toRecord(row: any): NotificationRecord {
 
 /** SQL-backed notification store for adapters exposing `execute(sql)`. */
 export class NotificationDatabaseStore {
-	private initialized = false;
+	private initPromise: Promise<void> | null = null;
 	constructor(
 		private db: NotificationDatabaseAdapter,
-		private table = NOTIFICATIONS_TABLE
+		private table = NOTIFICATIONS_TABLE,
+		private dialect?: NotificationSchemaDialect
 	) {}
 
 	async init() {
-		if (this.initialized) return;
-		for (const stmt of getNotificationsSchemaSQL({ table: this.table })) {
-			await this.db.execute(stmt);
+		if (!this.initPromise) {
+			this.initPromise = (async () => {
+				for (const stmt of getNotificationsSchemaSQL({
+					table: this.table,
+					dialect: this.dialect
+				})) {
+					await this.db.execute(stmt);
+				}
+			})();
 		}
-		this.initialized = true;
+		await this.initPromise;
 	}
 
 	async save(record: NotificationRecord) {
@@ -66,14 +77,18 @@ export class NotificationDatabaseStore {
 		const cols =
 			'(id,type,notifiable_id,channels,title,body,action_url,metadata,read_at,created_at)';
 		const vals = `(${esc(record.id)},${esc(record.type)},${esc(record.notifiableId)},${esc(JSON.stringify(record.channels))},${esc(record.title)},${esc(record.body)},${esc(record.actionUrl)},${esc(record.metadata ? JSON.stringify(record.metadata) : null)},${record.readAt ? esc(record.readAt.toISOString()) : 'NULL'},${esc(record.createdAt.toISOString())})`;
-		const sql = `INSERT INTO ${this.table} ${cols} VALUES ${vals} ON CONFLICT(id) DO UPDATE SET type=excluded.type,notifiable_id=excluded.notifiable_id,channels=excluded.channels,title=excluded.title,body=excluded.body,action_url=excluded.action_url,metadata=excluded.metadata,read_at=excluded.read_at,created_at=excluded.created_at`;
+		const mysql = `INSERT INTO ${this.table} ${cols} VALUES ${vals} ON DUPLICATE KEY UPDATE type=VALUES(type),notifiable_id=VALUES(notifiable_id),channels=VALUES(channels),title=VALUES(title),body=VALUES(body),action_url=VALUES(action_url),metadata=VALUES(metadata),read_at=VALUES(read_at),created_at=VALUES(created_at)`;
+		const pg = `INSERT INTO ${this.table} ${cols} VALUES ${vals} ON CONFLICT(id) DO UPDATE SET type=excluded.type,notifiable_id=excluded.notifiable_id,channels=excluded.channels,title=excluded.title,body=excluded.body,action_url=excluded.action_url,metadata=excluded.metadata,read_at=excluded.read_at,created_at=excluded.created_at`;
+		if (this.dialect === 'mysql') {
+			await this.db.execute(mysql);
+			return;
+		}
 		try {
-			await this.db.execute(sql);
-		} catch {
-			// MySQL fallback
-			await this.db.execute(
-				`INSERT INTO ${this.table} ${cols} VALUES ${vals} ON DUPLICATE KEY UPDATE type=VALUES(type),notifiable_id=VALUES(notifiable_id),channels=VALUES(channels),title=VALUES(title),body=VALUES(body),action_url=VALUES(action_url),metadata=VALUES(metadata),read_at=VALUES(read_at),created_at=VALUES(created_at)`
-			);
+			await this.db.execute(pg);
+		} catch (e) {
+			// Fallback for unknown dialects against MySQL.
+			if (this.dialect) throw e;
+			await this.db.execute(mysql);
 		}
 	}
 
@@ -91,7 +106,7 @@ export class NotificationDatabaseStore {
 		await this.init();
 		const filter = opts.unreadOnly ? ' AND read_at IS NULL' : '';
 		const page = Math.max(1, Math.floor(opts.page ?? 1));
-		const perPage = Math.min(200, Math.max(1, Math.floor(opts.perPage ?? 20)));
+		const perPage = Math.min(5000, Math.max(1, Math.floor(opts.perPage ?? 20)));
 		const offset = (page - 1) * perPage;
 		const countRes = asRows(
 			await this.db.execute(

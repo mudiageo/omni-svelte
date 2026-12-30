@@ -120,6 +120,7 @@ export interface NotificationConfig {
 	storage?: 'memory' | 'database';
 	database?: NotificationDatabaseAdapter;
 	table?: string;
+	dialect?: import('./schema.js').NotificationSchemaDialect;
 	channels?: NotificationChannelAdapters;
 	/** Per-user notification preferences (disable channels / per-notification overrides). */
 	preferences?: NotificationPreferenceStore;
@@ -172,7 +173,11 @@ export function configureNotifications(next: NotificationConfig): void {
 	notificationConfig = { ...notificationConfig, ...next };
 	dbStore =
 		notificationConfig.storage === 'database' && notificationConfig.database
-			? new NotificationDatabaseStore(notificationConfig.database, notificationConfig.table)
+			? new NotificationDatabaseStore(
+					notificationConfig.database,
+					notificationConfig.table,
+					notificationConfig.dialect
+				)
 			: null;
 }
 
@@ -291,10 +296,7 @@ async function deliverNotification<TInput, TUser>(
 				isolate('mail', async () => {
 					const msg = await def.mail!({ data: input, user });
 					const to = msg.to ?? (user as any)?.email;
-					if (!to) {
-						console.warn(`[omni:notification] '${def.name}' mail missing recipient; skipping`);
-						return;
-					}
+					if (!to) throw new Error(`[omni:notification] '${def.name}' mail missing recipient`);
 					await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
 				}).then((ok) => {
 					if (ok) succeeded.add('mail');
@@ -446,12 +448,22 @@ export async function notify<TUser, TInput>(
 		}
 	);
 	// Wait for the queue to finish all delivery attempts (including retries).
+	let lastStatus: string | undefined;
 	for (let i = 0; i < 3000; i++) {
 		const current = await getJob(job.id);
+		lastStatus = current?.status;
 		if (current && (current.status === 'completed' || current.status === 'failed')) break;
 		await new Promise((r) => setTimeout(r, 10));
 	}
 	const cached = recentById.get(notificationId) ?? store.find((r) => r.id === notificationId);
+	if (lastStatus === 'failed') {
+		throw new NotificationDeliveryError([], 'Notification delivery failed after retries');
+	}
+	if (lastStatus !== 'completed' && lastStatus !== undefined) {
+		throw new Error(
+			`[omni:notification] delivery did not finish (status=${lastStatus ?? 'unknown'})`
+		);
+	}
 	if (cached) return cached;
 	if (dbStore) return dbStore.get(notificationId);
 	return null;
@@ -479,7 +491,7 @@ export function notificationsFor(userId: string) {
 	const items = () => store.filter((n) => n.notifiableId === id);
 	return {
 		async get() {
-			if (dbStore) return (await dbStore.list(id, {})).data;
+			if (dbStore) return (await dbStore.list(id, { perPage: 1000 })).data;
 			return items();
 		},
 		unread() {
@@ -489,7 +501,8 @@ export function notificationsFor(userId: string) {
 					return items().filter((n) => !n.readAt);
 				},
 				async count() {
-					if (dbStore) return (await dbStore.list(id, { unreadOnly: true })).total;
+					if (dbStore)
+						return (await dbStore.list(id, { unreadOnly: true, perPage: 1 })).unreadCount;
 					return items().filter((n) => !n.readAt).length;
 				}
 			};

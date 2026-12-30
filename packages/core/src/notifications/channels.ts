@@ -147,7 +147,7 @@ export function fcmPush(config: FcmPushConfig) {
 		token?: string;
 		title: string;
 		body?: string;
-		data?: Record<string, any>;
+		data?: Record<string, string>;
 	}) => {
 		if (!message.token) throw new Error('[omni:notification:push] FCM requires a device token');
 		const token =

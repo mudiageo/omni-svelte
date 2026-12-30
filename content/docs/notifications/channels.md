@@ -109,6 +109,6 @@ Succeeded channels are skipped on retry and the database record keeps a stable i
 configureNotifications({ attempts: 3, backoff: '2s' });
 ```
 
-## Planned
+## Notes
 
-- richer provider-specific adapters (APNs native, Slack Block Kit helpers, vendor webhook signatures)
+- Provider-specific adapters can be extended further (APNs native helpers, richer Slack Block Kit builders, vendor webhook signatures) as needs arise.
