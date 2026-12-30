@@ -25,14 +25,17 @@ export interface ListenerContext<TPayload = any> {
 	event: string;
 }
 
-export interface ListenerDef<TPayload = any> {
-	name: string;
-	event: EventDef<TPayload> | string;
+export interface ListenerOptions {
 	queue?: string;
 	delay?: string | number;
 	attempts?: number;
 	backoff?: number | { type?: 'fixed' | 'exponential'; delay: string | number };
 	timeout?: string | number;
+}
+
+export interface ListenerDef<TPayload = any> extends ListenerOptions {
+	name: string;
+	event: EventDef<TPayload> | string;
 	handle: (ctx: ListenerContext<TPayload>) => void | Promise<void>;
 }
 
@@ -71,21 +74,20 @@ export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): List
 	if (isQueuedListener(def)) {
 		const jobName = `__event_listener__:${def.name}`;
 		listenerDefs.set(jobName, def as ListenerDef<any>);
-		if (!listenerJobs.has(jobName)) {
-			const job = defineJob({
-				name: jobName,
-				queue: def.queue,
-				attempts: def.attempts,
-				backoff: def.backoff,
-				timeout: def.timeout,
-				handle: async ({ data }: any) => {
-					const current = listenerDefs.get(jobName);
-					if (!current) return;
-					await current.handle({ data: (data as any).payload, event: (data as any).event });
-				}
-			});
-			listenerJobs.set(jobName, job);
-		}
+		// Always (re)define so queue-side handler is present even after __resetQueueForTests().
+		const job = defineJob({
+			name: jobName,
+			queue: def.queue,
+			attempts: def.attempts,
+			backoff: def.backoff,
+			timeout: def.timeout,
+			handle: async ({ data }: any) => {
+				const current = listenerDefs.get(jobName);
+				if (!current) return;
+				await current.handle({ data: (data as any).payload, event: (data as any).event });
+			}
+		});
+		listenerJobs.set(jobName, job);
 	}
 	return def;
 }
