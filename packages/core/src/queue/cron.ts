@@ -72,7 +72,7 @@ function parseField(
 		} else {
 			const v = mapName(rangePart);
 			if (v === null) return null;
-			start = stepPart !== undefined ? v : v;
+			start = v;
 			end = stepPart !== undefined ? max : v;
 		}
 		if (start < min || end > max) return null;

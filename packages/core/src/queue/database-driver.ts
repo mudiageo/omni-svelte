@@ -145,7 +145,7 @@ export class DatabaseQueueDriver {
 	async claimDue(opts: { queues?: string[]; limit?: number } = {}): Promise<JobRecord<any>[]> {
 		await this.init();
 		const now = new Date().toISOString();
-		const limit = Math.max(1, opts.limit ?? 1);
+		const limit = Math.max(1, opts.limit ?? 20);
 		const predicate = this.whereDue(now, opts.queues);
 		const select = `SELECT id FROM ${this.table} WHERE ${predicate} ORDER BY priority DESC, created_at ASC LIMIT ${limit}`;
 		const update = `UPDATE ${this.table} SET status='processing', attempts=attempts+1, processed_at='${now}' WHERE id`;
@@ -239,10 +239,21 @@ export class DatabaseQueueDriver {
 				await this.db.execute(`SELECT ran_at FROM omni_cron_runs WHERE key=${esc(key)}`)
 			)[0];
 			if (!existing) {
-				await this.db.execute(
+				const inserted = await this.db.execute(
 					`INSERT INTO omni_cron_runs (key, ran_at) VALUES (${esc(key)},${esc(now)}) ON CONFLICT(key) DO NOTHING`
 				);
-				return true;
+				if (countOf(inserted) > 0) return true;
+				// Lost race: another worker inserted first; only claim if slot is now stale.
+				const raced = asRows(
+					await this.db.execute(`SELECT ran_at FROM omni_cron_runs WHERE key=${esc(key)}`)
+				)[0];
+				if (!raced?.ran_at || String(raced.ran_at) <= cutoff) {
+					const retried = await this.db.execute(
+						`UPDATE omni_cron_runs SET ran_at=${esc(now)} WHERE key=${esc(key)} AND ran_at <= ${esc(cutoff)}`
+					);
+					return countOf(retried) > 0;
+				}
+				return false;
 			}
 			return false;
 		}

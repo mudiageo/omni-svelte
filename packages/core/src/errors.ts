@@ -63,6 +63,7 @@ export class QueueError extends OmniError {
 		public context?: Record<string, unknown>
 	) {
 		super(message, context);
+		this.name = 'QueueError';
 	}
 }
 

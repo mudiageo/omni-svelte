@@ -185,16 +185,17 @@ async function drainLoop(): Promise<void> {
 		const waitMs = delayed.availableAt.getTime() - Date.now();
 		if (waitMs > 0) {
 			await new Promise<void>((resolve) => {
+				let wake!: () => void;
 				const t = setTimeout(() => {
-					wakes.delete(resolve);
+					wakes.delete(wake);
 					resolve();
 				}, waitMs);
-				(t as any)?.unref?.();
-				wakes.add(() => {
+				wake = () => {
 					clearTimeout(t);
-					wakes.delete(resolve);
+					wakes.delete(wake);
 					resolve();
-				});
+				};
+				wakes.add(wake);
 			});
 		}
 	}
@@ -332,7 +333,13 @@ function removePending(jobId: string): void {
 }
 
 const MAX_RETAINED_JOBS = 1000;
+function pruneExpiredUnique(now = Date.now()): void {
+	for (const [k, v] of recentUnique) {
+		if (v.expiresAt <= now) recentUnique.delete(k);
+	}
+}
 function pruneJobs(): void {
+	pruneExpiredUnique();
 	if (jobs.size <= MAX_RETAINED_JOBS) return;
 	const terminal = [...jobs.values()]
 		.filter((j) => j.status === 'completed' || j.status === 'failed')
@@ -348,11 +355,6 @@ function pruneJobs(): void {
 			const u = recentUnique.get(j.uniqueKey);
 			if (u?.jobId === j.id) recentUnique.delete(j.uniqueKey);
 		}
-	}
-	// prune expired unique reservations opportunistically
-	const now = Date.now();
-	for (const [k, v] of recentUnique) {
-		if (v.expiresAt <= now) recentUnique.delete(k);
 	}
 }
 
@@ -426,10 +428,11 @@ export async function enqueue<T>(
 		return job;
 	}
 
-	if (config.driver === 'database' && config.database) {
+	if (config.driver === 'database') {
+		if (!config.database) throw new Error('[omni] queue database driver is not configured');
 		const db = await getDbDriver();
-		if (db) await db.save(job);
-		else throw new Error('[omni] queue database driver is not configured');
+		if (!db) throw new Error('[omni] queue database driver is not configured');
+		await db.save(job);
 		return job;
 	}
 
@@ -438,7 +441,7 @@ export async function enqueue<T>(
 	pending.sort((a, b) => (jobs.get(b)?.priority ?? 0) - (jobs.get(a)?.priority ?? 0));
 	if (uniqueKey) {
 		recentUnique.set(uniqueKey, {
-			expiresAt: uniqueForMs ? now + uniqueForMs : Infinity,
+			expiresAt: uniqueForMs !== undefined ? now + uniqueForMs : Infinity,
 			jobId: job.id
 		});
 	}
@@ -650,7 +653,6 @@ export async function processPendingJobsOnce({
 	return selected.length;
 }
 
-/** Reset jobs left in `processing` past `staleMs` back to `pending` (database driver only). */
 /** Start a BullMQ-backed worker for driver='redis'. */
 export async function startRedisWorker(
 	opts: {
@@ -662,6 +664,7 @@ export async function startRedisWorker(
 	return driver.start(handlers, opts);
 }
 
+/** Reset jobs left in `processing` past `staleMs` back to `pending` (database driver only). */
 export async function recoverStuckJobs(staleMs = 10 * 60 * 1000): Promise<void> {
 	if (config.driver !== 'database' || !config.database) return;
 	const db = await getDbDriver();

@@ -36,11 +36,11 @@ configureQueue({
 
 ## Drivers
 
-| Driver           | Status    | Notes                                                     |
-| ---------------- | --------- | --------------------------------------------------------- |
-| `memory`         | Available | In-process, zero config. Best for dev/tests.              |
-| `database`       | Available | SQL-backed jobs via an `execute(sql)` adapter; see below. |
-| `redis` / BullMQ | Planned   | Production worker/throughput.                             |
+| Driver           | Status               | Notes                                                                  |
+| ---------------- | -------------------- | ---------------------------------------------------------------------- |
+| `memory`         | Available            | In-process, zero config. Best for dev/tests.                           |
+| `database`       | Available            | SQL-backed jobs via an `execute(sql)` adapter; see below.              |
+| `redis` / BullMQ | Available (optional) | Production worker/throughput via optional `bullmq` + Redis connection. |
 
 ### Database driver
 
@@ -102,7 +102,7 @@ Examples: `'500ms'`, `'10s'`, `'5m'`, `'1h'`, `'1d'`.
 
 ## Coming next
 
-- Redis/BullMQ driver and multi-worker heartbeats
+- More Redis/BullMQ operational ergonomics (heartbeats/observability)
 - Additional cron expression formats and per-job timezone overrides in UI
 - Dev inspector/test fake helpers
 
