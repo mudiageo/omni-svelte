@@ -75,17 +75,25 @@ export interface NotificationDef<TInput = void, TUser = any> {
 	) => DatabaseNotificationData | Promise<DatabaseNotificationData>;
 	mail?: (
 		ctx: NotificationContext<TInput, TUser>
-	) => { to?: string; subject: string; html?: string; text?: string } | Promise<any>;
-	sms?: (ctx: NotificationContext<TInput, TUser>) => { to?: string; text: string } | Promise<any>;
+	) =>
+		| { to?: string; subject: string; html?: string; text?: string }
+		| Promise<{ to?: string; subject: string; html?: string; text?: string }>;
+	sms?: (
+		ctx: NotificationContext<TInput, TUser>
+	) => { to?: string; text: string } | Promise<{ to?: string; text: string }>;
 	push?: (
 		ctx: NotificationContext<TInput, TUser>
-	) => { token?: string; title: string; body?: string; data?: Record<string, any> } | Promise<any>;
+	) =>
+		| { token?: string; title: string; body?: string; data?: Record<string, any> }
+		| Promise<{ token?: string; title: string; body?: string; data?: Record<string, any> }>;
 	slack?: (
 		ctx: NotificationContext<TInput, TUser>
-	) => { webhookUrl?: string; text: string } | Promise<any>;
+	) => { webhookUrl?: string; text: string } | Promise<{ webhookUrl?: string; text: string }>;
 	webhook?: (
 		ctx: NotificationContext<TInput, TUser>
-	) => { url: string; payload?: any; headers?: Record<string, string> } | Promise<any>;
+	) =>
+		| { url: string; payload?: unknown; headers?: Record<string, string> }
+		| Promise<{ url: string; payload?: unknown; headers?: Record<string, string> }>;
 }
 
 export interface BuiltNotification<TUser = any, TInput = unknown> {
@@ -513,7 +521,7 @@ export function notificationsFor(userId: string) {
 			};
 		},
 		async unreadCount() {
-			if (dbStore) return (await dbStore.list(id, { unreadOnly: true })).total;
+			if (dbStore) return (await dbStore.list(id, { unreadOnly: true, perPage: 1 })).unreadCount;
 			return items().filter((n) => !n.readAt).length;
 		},
 		async paginate({ page = 1, perPage = 20 } = {}) {
