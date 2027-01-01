@@ -493,4 +493,30 @@ describe('notifications (review fixes)', () => {
 		warn.mockRestore();
 		sqlite.close();
 	});
+
+	it('supports scope/meta/dedupe options and scoped reads', async () => {
+		configureNotifications({ storage: 'memory' });
+		const n = defineNotification<{ msg: string }>({
+			name: 'scoped',
+			database: ({ data, meta, scope }) => ({ title: data.msg, metadata: { meta, scope } as any })
+		});
+
+		const first = await notify({ id: 'u1' } as any, n({ msg: 'hi' } as any), {
+			id: 'n1',
+			dedupeKey: 'd1',
+			meta: { requestId: 'r1' },
+			scope: { tenantId: 't1' }
+		});
+		const dup = await notify({ id: 'u1' } as any, n({ msg: 'hi again' } as any), {
+			dedupeKey: 'd1',
+			scope: { tenantId: 't1' }
+		});
+		expect(dup?.id).toBe(first?.id);
+
+		const t1 = await notifications.for('u1', { tenantId: 't1' }).get();
+		const t2 = await notifications.for('u1', { tenantId: 't2' }).get();
+		expect(t1.length).toBe(1);
+		expect(t2.length).toBe(0);
+		expect((t1[0] as any).meta.requestId).toBe('r1');
+	});
 });

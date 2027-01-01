@@ -59,7 +59,8 @@ function toRecord(row: any): NotificationRecord {
 		meta,
 		...(scopeTenantId || scopeOrgId
 			? { scope: { tenantId: scopeTenantId ?? undefined, orgId: scopeOrgId ?? undefined } }
-			: {})
+			: {}),
+		...(get('dedupe_key') ? { dedupeKey: String(get('dedupe_key')) } : {})
 	};
 }
 
@@ -198,5 +199,19 @@ export class NotificationDatabaseStore {
 		await this.db.execute(
 			`UPDATE ${this.table} SET read_at=${esc(new Date().toISOString())} WHERE notifiable_id=${esc(notifiableId)} AND read_at IS NULL${scope}`
 		);
+	}
+
+	async findByDedupeKey(
+		dedupeKey: string,
+		opts: { scope?: { tenantId?: string; orgId?: string }; notifiableId?: string } = {}
+	): Promise<NotificationRecord | null> {
+		await this.init();
+		const scope = this.scopeWhere(opts.scope);
+		const notifiable = opts.notifiableId ? ` AND notifiable_id=${esc(opts.notifiableId)}` : '';
+		const res = await this.db.execute(
+			`SELECT * FROM ${this.table} WHERE dedupe_key=${esc(dedupeKey)}${notifiable}${scope} ORDER BY created_at DESC LIMIT 1`
+		);
+		const row = asRows(res)[0];
+		return row ? toRecord(row) : null;
 	}
 }

@@ -68,6 +68,7 @@ export interface NotificationRecord extends DatabaseNotificationData {
 	createdAt: Date;
 	meta?: Record<string, unknown>;
 	scope?: NotificationScope;
+	dedupeKey?: string;
 }
 
 export interface NotificationContext<TInput, TUser> {
@@ -134,11 +135,35 @@ export interface NotificationChannelAdapters {
 	slack?: (message: { webhookUrl?: string; text: string }) => Promise<void> | void;
 }
 
+export interface NotificationStoreAdapter {
+	save(record: NotificationRecord, options?: { db?: any }): Promise<void> | void;
+	get(id: string): Promise<NotificationRecord | null> | NotificationRecord | null;
+	list(
+		notifiableId: string,
+		opts?: { unreadOnly?: boolean; page?: number; perPage?: number; scope?: NotificationScope }
+	): Promise<{
+		data: NotificationRecord[];
+		unreadCount: number;
+		total: number;
+		page: number;
+		perPage: number;
+		lastPage?: number;
+	}>;
+	markRead(id: string, opts?: { scope?: NotificationScope }): Promise<void> | void;
+	markAllRead(notifiableId: string, opts?: { scope?: NotificationScope }): Promise<void> | void;
+	findByDedupeKey?(
+		dedupeKey: string,
+		opts?: { scope?: NotificationScope; notifiableId?: string }
+	): Promise<NotificationRecord | null> | NotificationRecord | null;
+}
+
 export interface NotificationConfig {
 	storage?: 'memory' | 'database';
 	database?: NotificationDatabaseAdapter;
 	table?: string;
 	dialect?: import('./schema.js').NotificationSchemaDialect;
+	/** Custom notification store adapter (overrides built-in memory/SQL store). */
+	store?: NotificationStoreAdapter;
 	channels?: NotificationChannelAdapters;
 	/** Per-user notification preferences (disable channels / per-notification overrides). */
 	preferences?: NotificationPreferenceStore;
@@ -170,6 +195,7 @@ export class NotificationDeliveryError extends Error {
 
 let notificationConfig: NotificationConfig = { storage: 'memory' };
 let dbStore: NotificationDatabaseStore | null = null;
+let customStore: NotificationStoreAdapter | null = null;
 const store: NotificationRecord[] = [];
 const recentById = new Map<string, NotificationRecord>();
 const deliveredChannels = new Map<string, { channels: Set<NotificationChannel>; at: number }>();
@@ -189,14 +215,19 @@ function gcDeliveredChannels(now = Date.now()) {
 
 export function configureNotifications(next: NotificationConfig): void {
 	notificationConfig = { ...notificationConfig, ...next };
+	customStore = notificationConfig.store ?? null;
 	dbStore =
-		notificationConfig.storage === 'database' && notificationConfig.database
+		!customStore && notificationConfig.storage === 'database' && notificationConfig.database
 			? new NotificationDatabaseStore(
 					notificationConfig.database,
 					notificationConfig.table,
 					notificationConfig.dialect
 				)
 			: null;
+}
+
+function activeStore(): NotificationStoreAdapter | null {
+	return customStore ?? (dbStore as any);
 }
 
 function makeId() {
@@ -213,7 +244,7 @@ function syncCache(record: NotificationRecord) {
 		const first = recentById.keys().next().value;
 		if (first) recentById.delete(first);
 	}
-	if (dbStore) return; // DB is source of truth
+	if (activeStore()) return; // DB/store is source of truth
 	const idx = store.findIndex((r) => r.id === record.id);
 	if (idx >= 0) store[idx] = record;
 	else store.unshift(record);
@@ -257,8 +288,27 @@ async function deliverNotification<TInput, TUser>(
 		scope?: NotificationScope;
 		db?: any;
 		tx?: any;
+		dedupeKey?: string;
 	} = {}
 ): Promise<NotificationRecord | null> {
+	const dedupeKey = opts.dedupeKey;
+	if (dedupeKey) {
+		const as = activeStore();
+		if (as?.findByDedupeKey) {
+			const existing = await as.findByDedupeKey(dedupeKey, {
+				scope: opts.scope,
+				notifiableId: getNotifiableId(user)
+			});
+			if (existing) return existing;
+		}
+		const existingMem = store.find(
+			(n) =>
+				(n as any).dedupeKey === dedupeKey &&
+				(!opts.scope?.tenantId || n.scope?.tenantId === opts.scope.tenantId) &&
+				(!opts.scope?.orgId || n.scope?.orgId === opts.scope.orgId)
+		);
+		if (existingMem) return existingMem;
+	}
 	let baseVia = (def.via ? def.via(user, input) : ['database']).filter(
 		Boolean
 	) as NotificationChannel[];
@@ -302,9 +352,11 @@ async function deliverNotification<TInput, TUser>(
 			metadata: data.metadata,
 			createdAt: new Date(),
 			...(opts.meta ? { meta: opts.meta } : {}),
-			...(opts.scope ? { scope: opts.scope } : {})
+			...(opts.scope ? { scope: opts.scope } : {}),
+			...(dedupeKey ? ({ dedupeKey } as any) : {})
 		};
-		if (dbStore) await dbStore.save(record, { db: opts.tx ?? opts.db });
+		const as = activeStore();
+		if (as) await as.save(record, { db: opts.tx ?? opts.db });
 		syncCache(record);
 		succeeded.add('database');
 	}
@@ -436,6 +488,7 @@ interface DeliveryPayload {
 	notificationId: string;
 	meta?: Record<string, unknown>;
 	scope?: NotificationScope;
+	dedupeKey?: string;
 }
 
 let deliveryJob: ReturnType<typeof defineJob<any, void>> | null = null;
@@ -452,7 +505,8 @@ function getDeliveryJob() {
 					skipChannels: deliveredChannels.get(payload.notificationId)?.channels,
 					throwOnFailure: true,
 					meta: payload.meta,
-					scope: payload.scope
+					scope: payload.scope,
+					dedupeKey: (payload as any).dedupeKey
 				});
 			}
 		});
@@ -484,7 +538,8 @@ export async function notify<TUser, TInput>(
 			meta: options.meta,
 			scope: options.scope,
 			db: options.db,
-			tx: options.tx
+			tx: options.tx,
+			dedupeKey: options.dedupeKey
 		});
 	}
 	const job = await getDeliveryJob().dispatch(
@@ -494,7 +549,8 @@ export async function notify<TUser, TInput>(
 			user,
 			notificationId,
 			meta: options.meta,
-			scope: options.scope
+			scope: options.scope,
+			...(options.dedupeKey ? { dedupeKey: options.dedupeKey } : {})
 		} as DeliveryPayload,
 		{
 			attempts,
@@ -530,7 +586,10 @@ export async function notify<TUser, TInput>(
 		);
 	}
 	if (cached) return cached;
-	if (dbStore) return dbStore.get(notificationId);
+	{
+		const as = activeStore();
+		if (as) return as.get(notificationId);
+	}
 	return null;
 }
 
@@ -556,7 +615,8 @@ notify.later = async <TUser, TInput>(
 			user,
 			notificationId,
 			meta: options?.meta,
-			scope: options?.scope
+			scope: options?.scope,
+			...(options?.dedupeKey ? { dedupeKey: options.dedupeKey } : {})
 		} as DeliveryPayload,
 		{
 			...options,
@@ -582,7 +642,10 @@ export function notificationsFor(userId: string, scope?: NotificationScope) {
 	const items = () => store.filter(matchesScope);
 	return {
 		async get() {
-			if (dbStore) return (await dbStore.list(id, { perPage: 1000, scope })).data;
+			{
+				const as = activeStore();
+				if (as) return (await as.list(id, { perPage: 1000, scope })).data;
+			}
 			return items();
 		},
 		unread() {
@@ -593,8 +656,10 @@ export function notificationsFor(userId: string, scope?: NotificationScope) {
 					return items().filter((n) => !n.readAt);
 				},
 				async count() {
-					if (dbStore)
-						return (await dbStore.list(id, { unreadOnly: true, perPage: 1, scope })).unreadCount;
+					{
+						const as = activeStore();
+						if (as) return (await as.list(id, { unreadOnly: true, perPage: 1, scope })).unreadCount;
+					}
 					return items().filter((n) => !n.readAt).length;
 				}
 			};
@@ -605,7 +670,10 @@ export function notificationsFor(userId: string, scope?: NotificationScope) {
 			return items().filter((n) => !n.readAt).length;
 		},
 		async paginate({ page = 1, perPage = 20 } = {}) {
-			if (dbStore) return dbStore.list(id, { page, perPage, scope });
+			{
+				const as = activeStore();
+				if (as) return as.list(id, { page, perPage, scope });
+			}
 			const all = items();
 			const total = all.length;
 			const start = (page - 1) * perPage;
@@ -630,8 +698,9 @@ export async function markRead(
 	notificationId: string,
 	options: { scope?: NotificationScope } = {}
 ): Promise<void> {
-	if (dbStore) {
-		await dbStore.markRead(notificationId, options);
+	const as = activeStore();
+	if (as) {
+		await as.markRead(notificationId, options);
 		const cached = recentById.get(notificationId);
 		if (
 			cached &&
@@ -664,8 +733,9 @@ export async function markAllRead(
 	options: { scope?: NotificationScope } = {}
 ): Promise<void> {
 	const id = String(userId);
-	if (dbStore) {
-		await dbStore.markAllRead(id, options);
+	const as = activeStore();
+	if (as) {
+		await as.markAllRead(id, options);
 		const now = new Date();
 		for (const [k, n] of recentById)
 			if (
@@ -707,4 +777,5 @@ export function __resetNotificationsForTests(): void {
 	deliveryJob = null;
 	notificationConfig = { storage: 'memory' };
 	dbStore = null;
+	customStore = null;
 }
