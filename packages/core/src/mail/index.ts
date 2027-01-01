@@ -22,6 +22,11 @@ export interface MailConfig extends MailProviderConfig {
 	replyTo?: string;
 	/** Optional custom transport; overrides `provider`. */
 	driver?: (message: MailMessage) => Promise<void> | void;
+	/** Optional template renderer for app-managed templates. */
+	renderTemplate?: (
+		name: string,
+		data: Record<string, any>
+	) => Promise<Partial<MailMessage>> | Partial<MailMessage>;
 }
 
 export interface MailAttachment {
@@ -42,6 +47,8 @@ export interface MailMessage {
 	attachments?: MailAttachment[];
 	headers?: Record<string, string>;
 	tags?: string[];
+	metadata?: Record<string, any>;
+	template?: { name: string; data?: Record<string, any> };
 }
 
 export interface Mailable<TInput = void> {
@@ -174,7 +181,12 @@ function assertNoCrlfFields(message: MailMessage): void {
 }
 
 async function deliver(message: MailMessage): Promise<void> {
-	const msg = normalizeMessage(applyDefaults(message));
+	let base = message;
+	if (base.template && mailConfig.renderTemplate) {
+		const rendered = await mailConfig.renderTemplate(base.template.name, base.template.data ?? {});
+		base = { ...rendered, ...base, subject: base.subject || rendered.subject || '' };
+	}
+	const msg = normalizeMessage(applyDefaults(base));
 	assertNoCrlfFields(msg);
 	const provider = mailConfig.provider ?? 'console';
 	const retain = (provider === 'console' || provider === 'log') && !mailConfig.driver;
@@ -276,7 +288,10 @@ export function mail() {
 			msg.text = value;
 			return api;
 		},
-		async send(input: MailMessage | { __mailable: true; build: () => Promise<MailMessage> }) {
+		async send(
+			input: MailMessage | { __mailable: true; build: () => Promise<MailMessage> },
+			_options?: { meta?: Record<string, unknown> }
+		) {
 			const built = '__mailable' in input ? await input.build() : input;
 			await deliver({
 				...built,
