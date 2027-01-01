@@ -33,5 +33,5 @@ When `orderPlaced` is emitted, the listener is enqueued instead of running inlin
 ## Notes
 
 - Requires no extra queue setup in development (memory queue is default).
-- For real background workers, configure a durable queue driver (planned).
+- For real background workers, configure a durable queue driver (`database` or `redis`).
 - Use normal (non-queued) listeners for fast in-process side effects.

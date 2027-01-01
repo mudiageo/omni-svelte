@@ -65,6 +65,10 @@ export function defineEvent<TPayload = void>(name: string): EventDef<TPayload> {
 	return { name } as EventDef<TPayload>;
 }
 
+function listenerJobName(def: ListenerDef<any>): string {
+	return `__event_listener__:${eventName(def.event)}:${def.name}`;
+}
+
 export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): ListenerDef<TPayload> {
 	if (!def?.name) throw new Error('defineListener: name is required');
 	if (!def?.event) throw new Error(`defineListener(${def.name}): event is required`);
@@ -73,7 +77,7 @@ export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): List
 
 	// If queued, register an internal job so dispatch goes through the queue system.
 	if (isQueuedListener(def)) {
-		const jobName = `__event_listener__:${def.name}`;
+		const jobName = listenerJobName(def);
 		listenerDefs.set(jobName, def as ListenerDef<any>);
 		// Always (re)define so queue-side handler is present even after __resetQueueForTests().
 		const job = defineJob({
@@ -98,7 +102,7 @@ export function registerListeners(defs: Array<ListenerDef<any>>): () => void {
 		const name = eventName(def.event);
 		const queued = isQueuedListener(def);
 		if (queued) {
-			const jobName = `__event_listener__:${def.name}`;
+			const jobName = listenerJobName(def);
 			defineListener(def); // ensures job exists and updates current def
 			const job = listenerJobs.get(jobName)!;
 			return on(name, async (payload) => {
@@ -115,7 +119,9 @@ export function registerListeners(defs: Array<ListenerDef<any>>): () => void {
 			});
 		}
 		// non-queued: ensure any stale queued registration does not hijack this name
-		listenerDefs.delete(`__event_listener__:${def.name}`);
+		const jobName = listenerJobName(def);
+		listenerDefs.delete(jobName);
+		listenerJobs.delete(jobName);
 		return on(name, async (payload) => {
 			await def.handle({ data: payload, event: name });
 		});
@@ -169,15 +175,21 @@ export async function emit<TPayload>(
 	event: EventDef<TPayload>,
 	...args: TPayload extends void ? [] : [payload: TPayload]
 ): Promise<void>;
-export async function emit(event: string, payload?: any): Promise<void>;
+export async function emit<T = any>(event: string, payload?: T): Promise<void>;
 export async function emit(event: EventDef<any> | string, payload?: any): Promise<void> {
 	const name = eventName(event);
 	const eventListeners = listeners.get(name);
 	if (!eventListeners || eventListeners.size === 0) return;
 
 	for (const entry of [...eventListeners]) {
-		// remove once listeners before awaiting so concurrent/re-entrant emits don't double-call
-		if (entry.once) eventListeners.delete(entry);
+		if (entry.once) {
+			// If another in-flight emission already consumed this once listener, skip it.
+			if (!eventListeners.has(entry)) continue;
+			eventListeners.delete(entry);
+		} else if (!eventListeners.has(entry)) {
+			// Listener was unsubscribed during an earlier handler.
+			continue;
+		}
 		try {
 			await entry.handler(payload);
 		} catch (error) {
