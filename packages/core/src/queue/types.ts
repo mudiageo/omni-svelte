@@ -15,6 +15,12 @@ export interface RedisQueueConfig {
 	bullmq?: any;
 }
 
+export interface QueueHooks {
+	onEnqueue?: (job: JobRecord<any>) => void | Promise<void>;
+	onComplete?: (job: JobRecord<any>) => void | Promise<void>;
+	onFail?: (job: JobRecord<any>, error: unknown) => void | Promise<void>;
+}
+
 export interface QueueConfig {
 	default?: string;
 	driver?: 'memory' | 'redis' | 'database';
@@ -25,6 +31,8 @@ export interface QueueConfig {
 	pollIntervalMs?: number;
 	/** BullMQ/Redis connection options for driver='redis'. */
 	redis?: RedisQueueConfig;
+	/** Observability hooks. */
+	hooks?: QueueHooks;
 }
 
 export interface JobDispatchOptions {

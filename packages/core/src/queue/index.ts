@@ -34,7 +34,7 @@ export {
 export type { QueueSchemaDialect, QueueSchemaOptions } from './schema.js';
 
 let config: Required<Pick<QueueConfig, 'default' | 'driver' | 'concurrency'>> &
-	Pick<QueueConfig, 'database' | 'pollIntervalMs' | 'redis'> = {
+	Pick<QueueConfig, 'database' | 'pollIntervalMs' | 'redis' | 'hooks'> = {
 	default: 'default',
 	driver: 'memory',
 	concurrency: 1
@@ -138,7 +138,8 @@ export function configureQueue(next: QueueConfig): void {
 		concurrency: next.concurrency ?? config.concurrency,
 		database: next.database ?? config.database,
 		pollIntervalMs: next.pollIntervalMs ?? config.pollIntervalMs,
-		redis: next.redis ?? config.redis
+		redis: next.redis ?? config.redis,
+		hooks: next.hooks ?? config.hooks
 	};
 	dbDriver = null;
 	redisDriver = null;
@@ -288,6 +289,7 @@ async function runJob(jobId: string): Promise<void> {
 		await persistJob(job);
 		wakeDrain();
 		pruneJobs();
+		await config.hooks?.onComplete?.(job as any);
 		await def.completed?.({ data: job.data, result, job });
 	} catch (error) {
 		active.delete(jobId);
@@ -319,6 +321,11 @@ async function runJob(jobId: string): Promise<void> {
 			error instanceof JobTimeoutError
 				? error
 				: new JobMaxAttemptsError(job.name, job.attempts, error);
+		try {
+			await config.hooks?.onFail?.(job as any, finalError);
+		} catch {
+			// ignore hook errors
+		}
 		try {
 			await def.failed?.({ data: job.data, error: finalError, attempts: job.attempts, job });
 		} finally {
@@ -452,6 +459,7 @@ export async function enqueue<T>(
 	if (config.driver === 'redis') {
 		const driver = await getRedisDriver();
 		await driver.enqueue(job);
+		await config.hooks?.onEnqueue?.(job as any);
 		return job;
 	}
 
@@ -461,6 +469,7 @@ export async function enqueue<T>(
 		const db = await getDbDriverFor(options);
 		if (!db) throw new Error('[omni] queue database driver is not configured');
 		await db.save(job);
+		await config.hooks?.onEnqueue?.(job as any);
 		return job;
 	}
 
@@ -473,6 +482,7 @@ export async function enqueue<T>(
 			jobId: job.id
 		});
 	}
+	await config.hooks?.onEnqueue?.(job as any);
 
 	wakeDrain();
 	scheduleDrain();
