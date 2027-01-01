@@ -61,6 +61,17 @@ async function getDbDriver(): Promise<any> {
 	return dbDriver;
 }
 
+async function getDbDriverFor(options: Pick<JobDispatchOptions, 'db' | 'tx'>): Promise<any> {
+	const adapter = options.db ?? options.tx;
+	if (adapter) {
+		const mod = await import('./database-driver.js');
+		const d = new mod.DatabaseQueueDriver(adapter as any);
+		await d.init();
+		return d;
+	}
+	return getDbDriver();
+}
+
 const handlers = new Map<string, JobDefinition<any, any>>();
 const jobs = new Map<string, JobRecord<any>>();
 const pending: string[] = [];
@@ -257,7 +268,8 @@ async function runJob(jobId: string): Promise<void> {
 				data: job.data,
 				job,
 				attempt: job.attempts,
-				signal: controller.signal
+				signal: controller.signal,
+				meta: job.meta
 			} as JobContext<any>)
 		);
 		const result = timeoutPromise
@@ -367,6 +379,9 @@ export async function enqueue<T>(
 	const def = handlers.get(name);
 	const parsed = def ? parseSchema(name, def.schema, data) : data;
 	const now = Date.now();
+	const requestedId = options.id;
+	const dedupeKey = options.dedupeKey ?? options.uniqueKey;
+	const meta = options.meta;
 	const uniqueForMs =
 		options.uniqueFor !== undefined
 			? toMs(options.uniqueFor)
@@ -374,7 +389,17 @@ export async function enqueue<T>(
 				? toMs(def.uniqueFor)
 				: undefined;
 	const uniqueKey =
-		options.uniqueKey ?? (uniqueForMs !== undefined ? makeUniqueKey(name, parsed) : undefined);
+		dedupeKey ?? (uniqueForMs !== undefined ? makeUniqueKey(name, parsed) : undefined);
+
+	if (requestedId) {
+		const existingById = jobs.get(requestedId);
+		if (existingById) return existingById as JobRecord<T>;
+		if (config.driver === 'database' && (options.db || options.tx || config.database)) {
+			const db = await getDbDriverFor(options);
+			const existing = await db?.findById?.(requestedId);
+			if (existing) return existing as JobRecord<T>;
+		}
+	}
 	if (uniqueKey) {
 		const reserved = recentUnique.get(uniqueKey);
 		if (reserved && (reserved.expiresAt === Infinity || reserved.expiresAt > now)) {
@@ -390,8 +415,8 @@ export async function enqueue<T>(
 			);
 			if (existing) return existing as JobRecord<T>;
 		}
-		if (config.driver === 'database' && config.database) {
-			const db = await getDbDriver();
+		if (config.driver === 'database' && (options.db || options.tx || config.database)) {
+			const db = await getDbDriverFor(options);
 			const existing =
 				uniqueForMs !== undefined
 					? await db?.findRecentUnique?.(uniqueKey, new Date(now - uniqueForMs))
@@ -406,7 +431,7 @@ export async function enqueue<T>(
 	const timeout = options.timeout ?? def?.timeout;
 
 	const job: JobRecord<T> = {
-		id: crypto.randomUUID(),
+		id: requestedId ?? crypto.randomUUID(),
 		name,
 		data: parsed,
 		queue: options.queue ?? def?.queue ?? config.default,
@@ -419,7 +444,8 @@ export async function enqueue<T>(
 		backoffType: normalizedBackoff.backoffType,
 		createdAt: new Date(now),
 		availableAt: new Date(now + toMs(options.delay, 0)),
-		uniqueKey
+		uniqueKey,
+		...(meta ? { meta } : {})
 	};
 
 	// Non-memory drivers persist to their backend; do not pollute in-memory pending queue.
@@ -430,8 +456,9 @@ export async function enqueue<T>(
 	}
 
 	if (config.driver === 'database') {
-		if (!config.database) throw new Error('[omni] queue database driver is not configured');
-		const db = await getDbDriver();
+		if (!(options.db || options.tx || config.database))
+			throw new Error('[omni] queue database driver is not configured');
+		const db = await getDbDriverFor(options);
 		if (!db) throw new Error('[omni] queue database driver is not configured');
 		await db.save(job);
 		return job;

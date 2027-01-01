@@ -28,6 +28,8 @@ export interface QueueConfig {
 }
 
 export interface JobDispatchOptions {
+	/** Explicit job id (also used as deterministic dedupe id). */
+	id?: string;
 	queue?: string;
 	delay?: Duration;
 	priority?: number;
@@ -37,6 +39,14 @@ export interface JobDispatchOptions {
 	uniqueFor?: Duration;
 	/** Explicit deduplication key (overrides payload-derived key). */
 	uniqueKey?: string;
+	/** Alias for uniqueKey. */
+	dedupeKey?: string;
+	/** Arbitrary metadata/context carried with the job (tenantId, requestId, etc). */
+	meta?: Record<string, unknown>;
+	/** Use a specific DB adapter/transaction for this enqueue (database driver). */
+	db?: QueueDatabaseAdapter;
+	/** Alias for db (transaction handle). */
+	tx?: QueueDatabaseAdapter;
 }
 
 export interface JobRecord<T = unknown> {
@@ -59,6 +69,7 @@ export interface JobRecord<T = unknown> {
 	error?: string;
 	result?: unknown;
 	uniqueKey?: string;
+	meta?: Record<string, unknown>;
 }
 
 export interface JobContext<T = unknown> {
@@ -66,6 +77,7 @@ export interface JobContext<T = unknown> {
 	job: JobRecord<T>;
 	attempt: number;
 	signal: AbortSignal;
+	meta?: Record<string, unknown>;
 }
 
 export interface JobDefinition<TInput = unknown, TResult = unknown> {

@@ -55,7 +55,16 @@ function rowToJob(row: any): JobRecord<any> | null {
 		timeoutMs: get('timeout_ms', 14) != null ? Number(get('timeout_ms', 14)) : undefined,
 		backoffMs: get('backoff_ms', 15) != null ? Number(get('backoff_ms', 15)) : 0,
 		backoffType: (get('backoff_type', 16) ?? 'fixed') as 'fixed' | 'exponential',
-		uniqueKey: get('unique_key', 17) ?? undefined
+		uniqueKey: get('unique_key', 17) ?? undefined,
+		meta: (() => {
+			const raw = get('meta', 19);
+			if (raw == null) return undefined;
+			try {
+				return typeof raw === 'string' ? JSON.parse(raw) : raw;
+			} catch {
+				return undefined;
+			}
+		})()
 	};
 }
 
@@ -90,7 +99,8 @@ export class DatabaseQueueDriver {
 			'backoff_ms INTEGER',
 			'backoff_type TEXT',
 			'unique_key TEXT',
-			'result TEXT'
+			'result TEXT',
+			'meta TEXT'
 		]) {
 			try {
 				await this.db.execute(`ALTER TABLE ${this.table} ADD COLUMN ${col}`);
@@ -103,9 +113,9 @@ export class DatabaseQueueDriver {
 
 	async save(job: JobRecord<any>) {
 		await this.init();
-		const values = `(${esc(job.id)},${esc(job.name)},${esc(JSON.stringify(job.data))},${esc(job.queue)},${esc(job.status)},${job.attempts},${job.maxAttempts},${job.priority ?? 0},${esc(job.availableAt.toISOString())},${esc(job.createdAt.toISOString())},${job.processedAt ? esc(job.processedAt.toISOString()) : 'NULL'},${job.completedAt ? esc(job.completedAt.toISOString()) : 'NULL'},${job.failedAt ? esc(job.failedAt.toISOString()) : 'NULL'},${job.error ? esc(job.error) : 'NULL'},${job.timeoutMs ?? 'NULL'},${job.backoffMs ?? 'NULL'},${esc(job.backoffType ?? 'fixed')},${esc(job.uniqueKey)},${job.result !== undefined ? esc(JSON.stringify(job.result)) : 'NULL'})`;
+		const values = `(${esc(job.id)},${esc(job.name)},${esc(JSON.stringify(job.data))},${esc(job.queue)},${esc(job.status)},${job.attempts},${job.maxAttempts},${job.priority ?? 0},${esc(job.availableAt.toISOString())},${esc(job.createdAt.toISOString())},${job.processedAt ? esc(job.processedAt.toISOString()) : 'NULL'},${job.completedAt ? esc(job.completedAt.toISOString()) : 'NULL'},${job.failedAt ? esc(job.failedAt.toISOString()) : 'NULL'},${job.error ? esc(job.error) : 'NULL'},${job.timeoutMs ?? 'NULL'},${job.backoffMs ?? 'NULL'},${esc(job.backoffType ?? 'fixed')},${esc(job.uniqueKey)},${job.result !== undefined ? esc(JSON.stringify(job.result)) : 'NULL'},${job.meta !== undefined ? esc(JSON.stringify(job.meta)) : 'NULL'})`;
 		await this.db.execute(
-			`INSERT INTO ${this.table} (id,name,data,queue,status,attempts,max_attempts,priority,available_at,created_at,processed_at,completed_at,failed_at,error,timeout_ms,backoff_ms,backoff_type,unique_key,result) VALUES ${values} ON CONFLICT(id) DO UPDATE SET name=excluded.name,data=excluded.data,queue=excluded.queue,status=excluded.status,attempts=excluded.attempts,max_attempts=excluded.max_attempts,priority=excluded.priority,available_at=excluded.available_at,created_at=excluded.created_at,processed_at=excluded.processed_at,completed_at=excluded.completed_at,failed_at=excluded.failed_at,error=excluded.error,timeout_ms=excluded.timeout_ms,backoff_ms=excluded.backoff_ms,backoff_type=excluded.backoff_type,unique_key=excluded.unique_key,result=excluded.result`
+			`INSERT INTO ${this.table} (id,name,data,queue,status,attempts,max_attempts,priority,available_at,created_at,processed_at,completed_at,failed_at,error,timeout_ms,backoff_ms,backoff_type,unique_key,result,meta) VALUES ${values} ON CONFLICT(id) DO UPDATE SET name=excluded.name,data=excluded.data,queue=excluded.queue,status=excluded.status,attempts=excluded.attempts,max_attempts=excluded.max_attempts,priority=excluded.priority,available_at=excluded.available_at,created_at=excluded.created_at,processed_at=excluded.processed_at,completed_at=excluded.completed_at,failed_at=excluded.failed_at,error=excluded.error,timeout_ms=excluded.timeout_ms,backoff_ms=excluded.backoff_ms,backoff_type=excluded.backoff_type,unique_key=excluded.unique_key,result=excluded.result,meta=excluded.meta`
 		);
 	}
 

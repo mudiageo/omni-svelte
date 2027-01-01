@@ -44,7 +44,8 @@ export function getQueueJobsSchemaSQL(options: QueueSchemaOptions = {}): string[
 	backoff_ms INTEGER,
 	backoff_type ${backoffType},
 	unique_key ${uniqueKey},
-	result ${text}
+	result ${text},
+	meta ${text}
 )`.trim(),
 		`CREATE INDEX IF NOT EXISTS ${table}_status_available_idx ON ${table} (status, available_at)`
 	];
