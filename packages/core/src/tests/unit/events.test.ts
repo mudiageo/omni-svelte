@@ -198,4 +198,34 @@ describe('events', () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it('supports afterCommit and fail-fast mode', async () => {
+		const seen: string[] = [];
+		let committed = false;
+		const e = defineEvent<string>('e.after');
+
+		on(e, () => {
+			seen.push('a');
+		});
+		on(e, () => {
+			throw new Error('boom');
+		});
+		on(e, () => {
+			seen.push('b');
+		});
+
+		await expect(emit(e, 'x', { mode: 'fail-fast' })).rejects.toThrow('boom');
+		expect(seen).toEqual(['a']); // stopped at failure
+
+		seen.length = 0;
+		await emit(e, 'x', {
+			afterCommit: async (run) => {
+				expect(seen).toEqual([]);
+				committed = true;
+				await run();
+			}
+		});
+		expect(committed).toBe(true);
+		expect(seen).toEqual(['a', 'b']);
+	});
 });

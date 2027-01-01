@@ -38,6 +38,8 @@ export interface EmitOptions {
 	db?: unknown;
 	/** Run emit after an external transaction commits. */
 	afterCommit?: (fn: () => void | Promise<void>) => void | Promise<void>;
+	/** Listener failure behavior. Default: 'best-effort'. */
+	mode?: 'best-effort' | 'fail-fast';
 }
 
 export interface ListenerOptions {
@@ -194,7 +196,13 @@ function isEmitOptions(value: unknown): value is EmitOptions {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
 	const o = value as Record<string, unknown>;
 	return (
-		'meta' in o || 'id' in o || 'dedupeKey' in o || 'tx' in o || 'db' in o || 'afterCommit' in o
+		'meta' in o ||
+		'id' in o ||
+		'dedupeKey' in o ||
+		'tx' in o ||
+		'db' in o ||
+		'afterCommit' in o ||
+		'mode' in o
 	);
 }
 
@@ -240,6 +248,7 @@ export async function emit(
 				await (entry.handler as any)(actualPayload, opts);
 			} catch (error) {
 				console.error(`[omni] event handler error for '${name}':`, error);
+				if (opts?.mode === 'fail-fast') throw error;
 			}
 		}
 		if (eventListeners.size === 0 && listeners.get(name) === eventListeners) listeners.delete(name);
