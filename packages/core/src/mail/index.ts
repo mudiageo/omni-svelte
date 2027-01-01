@@ -299,7 +299,15 @@ export function mail() {
 						name?: string;
 						queue?: string | null;
 				  },
-			options?: { delay?: string | number; queue?: string }
+			options?: {
+				delay?: string | number;
+				queue?: string;
+				id?: string;
+				dedupeKey?: string;
+				meta?: Record<string, unknown>;
+				db?: unknown;
+				tx?: unknown;
+			}
 		) {
 			const built = '__mailable' in input ? await input.build() : input;
 			const mailableQueue =
@@ -317,7 +325,12 @@ export function mail() {
 			};
 			await getMailJob().dispatch({ message: finalMsg } as any, {
 				delay: options?.delay,
-				queue: options?.queue ?? mailableQueue ?? undefined
+				queue: options?.queue ?? mailableQueue ?? undefined,
+				...(options?.id ? { id: options.id } : {}),
+				...(options?.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
+				...(options?.meta ? { meta: options.meta } : {}),
+				...(options?.db ? { db: options.db as any } : {}),
+				...(options?.tx ? { tx: options.tx as any } : {})
 			});
 		}
 	};
