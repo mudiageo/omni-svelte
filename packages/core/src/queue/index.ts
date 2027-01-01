@@ -797,6 +797,52 @@ export async function getJob(id: string): Promise<JobRecord<any> | undefined> {
 	return undefined;
 }
 
+export async function listJobs(
+	opts: { status?: JobRecord['status']; queue?: string; limit?: number; offset?: number } = {}
+): Promise<JobRecord<any>[]> {
+	if (config.driver === 'database' && config.database) {
+		const db = await getDbDriver();
+		const rows = await db?.list?.(opts);
+		if (Array.isArray(rows)) return rows;
+	}
+	const all = [...jobs.values()].filter(
+		(j) => (!opts.status || j.status === opts.status) && (!opts.queue || j.queue === opts.queue)
+	);
+	all.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+	const offset = Math.max(0, opts.offset ?? 0);
+	const limit = Math.max(1, Math.min(500, opts.limit ?? 50));
+	return all.slice(offset, offset + limit);
+}
+
+export async function listFailedJobs(
+	opts: { queue?: string; limit?: number; offset?: number } = {}
+): Promise<JobRecord<any>[]> {
+	return listJobs({ ...opts, status: 'failed' });
+}
+
+export async function retryJob(id: string): Promise<JobRecord<any> | null> {
+	const job = await getJob(id);
+	if (!job) return null;
+	job.status = 'pending';
+	job.error = undefined;
+	job.failedAt = undefined;
+	job.completedAt = undefined;
+	job.processedAt = undefined;
+	job.availableAt = new Date();
+	jobs.set(job.id, job);
+	if (config.driver === 'database' && config.database) {
+		const db = await getDbDriver();
+		await db?.save?.(job);
+	} else {
+		removePending(job.id);
+		pending.push(job.id);
+		pending.sort((a, b) => (jobs.get(b)?.priority ?? 0) - (jobs.get(a)?.priority ?? 0));
+	}
+	wakeDrain();
+	scheduleDrain();
+	return job;
+}
+
 export function batchProgress(records: JobRecord<any>[]): BatchProgress {
 	const progress: BatchProgress = {
 		total: records.length,

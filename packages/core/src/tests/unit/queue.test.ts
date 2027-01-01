@@ -7,6 +7,9 @@ import {
 	getQueueStatus,
 	drainQueue,
 	processPendingJobsOnce,
+	getJob,
+	listFailedJobs,
+	retryJob,
 	__resetQueueForTests,
 	getQueueSchemaSQL,
 	getQueueJobsSchemaSQL,
@@ -645,5 +648,48 @@ describe('queue (schema helpers)', () => {
 		expect(getQueueCronSchemaSQL({ dialect: 'mysql', cronTable: 'cron_runs' })[0]).toContain(
 			'cron_runs'
 		);
+	});
+
+	it('returns existing job for deterministic id and passes meta', async () => {
+		let seenMeta: any = null;
+		const job = defineJob({
+			name: 'meta-job',
+			handle: async (ctx: any) => {
+				seenMeta = ctx.meta;
+				return 'ok';
+			}
+		});
+
+		const first = await job.dispatch({ a: 1 } as any, { id: 'job-1', meta: { tenantId: 't1' } });
+		const second = await job.dispatch({ a: 2 } as any, { id: 'job-1', meta: { tenantId: 't2' } });
+		expect(second.id).toBe(first.id);
+
+		await job.dispatch({ a: 3 } as any, { id: 'job-2', meta: { tenantId: 't1' } });
+		await drainQueue();
+		expect(seenMeta).toEqual({ tenantId: 't1' });
+	});
+
+	it('lists failed jobs and retries them', async () => {
+		let n = 0;
+		defineJob({
+			name: 'retry-me',
+			attempts: 1,
+			handle: async () => {
+				n++;
+				if (n === 1) throw new Error('boom');
+				return 'ok';
+			}
+		});
+
+		const record = await dispatch('retry-me', {});
+		await drainQueue();
+		const failed = await listFailedJobs();
+		expect(failed.some((j) => j.id === record.id)).toBe(true);
+
+		const retried = await retryJob(record.id);
+		expect(retried?.status).toBe('pending');
+		await drainQueue();
+		const done = await getJob(record.id);
+		expect(done?.status).toBe('completed');
 	});
 });

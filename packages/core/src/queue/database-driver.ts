@@ -141,6 +141,20 @@ export class DatabaseQueueDriver {
 		return (asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[])[0] ?? null;
 	}
 
+	async list(
+		opts: { status?: JobRecord['status']; queue?: string; limit?: number; offset?: number } = {}
+	): Promise<JobRecord<any>[]> {
+		await this.init();
+		const limit = Math.max(1, Math.min(500, opts.limit ?? 50));
+		const offset = Math.max(0, opts.offset ?? 0);
+		const where: string[] = [];
+		if (opts.status) where.push(`status=${esc(opts.status)}`);
+		if (opts.queue) where.push(`queue=${esc(opts.queue)}`);
+		const sql = `SELECT * FROM ${this.table}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT ${limit} OFFSET ${offset}`;
+		const res = await this.db.execute(sql);
+		return asRows(res).map(rowToJob).filter(Boolean) as JobRecord<any>[];
+	}
+
 	async listDue(opts: { queues?: string[]; limit?: number } = {}): Promise<JobRecord<any>[]> {
 		await this.init();
 		const now = new Date().toISOString();
