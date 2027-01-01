@@ -1,75 +1,73 @@
 ---
 title: Listeners
-description: Register typed event listeners and keep handlers isolated.
+description: Define typed event listeners, emit events, and handle failures predictably.
 section: Business Logic
 order: 2
 ---
 
 # Listeners
 
-Define listeners as plain objects.
+`defineEvent()` and `defineListener()` give you a small typed event bus. Events are in-memory by default and require no configuration.
 
-```ts
-import { defineEvent, defineListener, registerListeners } from 'omni-svelte/events';
+## Quick start
 
-const userRegistered = defineEvent<{ email: string }>('user.registered');
+    import { defineEvent, defineListener, registerListeners, emit } from 'omni-svelte/events';
 
-const sendWelcome = defineListener({
-	name: 'send-welcome',
-	event: userRegistered,
-	async handle({ data, event }) {
-		console.log(event, data.email);
-	}
-});
+    const userRegistered = defineEvent<{ email: string }>('user.registered');
 
-const unregister = registerListeners([sendWelcome]);
-```
+    const sendWelcome = defineListener({
+      name: 'send-welcome',
+      event: userRegistered,
+      async handle({ data, event, meta }) {
+        console.log(event, data.email, meta?.tenantId);
+      }
+    });
+
+    const unregister = registerListeners([sendWelcome]);
+
+    await emit(userRegistered, { email: 'a@b.com' }, { meta: { tenantId: 't1' } });
 
 `registerListeners()` returns an unregister function.
 
 ## One-off listeners
 
-```ts
-import { on, once } from 'omni-svelte/events';
+    import { on, once } from 'omni-svelte/events';
 
-const sub = on('invoice.paid', (payload) => {
-	/* ... */
-});
-sub.unsubscribe();
+    const sub = on('invoice.paid', (payload) => {
+      // ...
+    });
+    sub.unsubscribe();
 
-once('app.started', () => {
-	/* runs once */
-});
-```
+    once('app.started', () => {
+      // runs once
+    });
 
 ## Emit options
 
 `emit()` accepts an optional options object for context and transactional flows:
 
-```ts
-await emit(
-	userRegistered,
-	{ email: 'a@b.com' },
-	{
-		meta: { tenantId: 't1', requestId: 'req_1' }
-	}
-);
+    await emit(userRegistered, { email: 'a@b.com' }, {
+      meta: { tenantId: 't1', requestId: 'req_1' }
+    });
 
-// Run after your transaction commits
-await emit(
-	userRegistered,
-	{ email: 'a@b.com' },
-	{
-		afterCommit: (run) => tx.onCommit(run)
-	}
-);
-```
+    // Run after your transaction commits
+    await emit(userRegistered, { email: 'a@b.com' }, {
+      afterCommit: (run) => tx.onCommit(run)
+    });
 
-`meta` is passed to listeners as `ctx.meta`.
+| Option             | Description                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| `meta`             | Context passed to listeners as `ctx.meta`.                                           |
+| `afterCommit`      | App-controlled hook. Omni calls `afterCommit(run)`; your app decides when to run it. |
+| `mode`             | `'best-effort'` (default) or `'fail-fast'`.                                          |
+| `id` / `dedupeKey` | Forwarded to queued listeners when they dispatch queue jobs.                         |
+| `db` / `tx`        | Forwarded to queued listeners for DB-backed queue enqueue.                           |
 
 ## Behavior
 
 - Listeners run in registration order.
 - Async listeners are awaited by `emit()`.
-- A failing listener is logged and does not prevent other listeners from running (best-effort).
-- `afterCommit` is app-controlled: Omni calls it with the emit callback; your app decides when to run it.
+- A failing listener is logged and does not prevent other listeners from running (best-effort default).
+- `mode: 'fail-fast'` throws after logging the failing listener.
+- Once listeners are removed before awaiting, so concurrent/re-entrant emits do not double-call them.
+- Handlers removed during an in-flight emit are skipped.

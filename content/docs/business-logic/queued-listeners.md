@@ -7,26 +7,26 @@ order: 3
 
 # Queued listeners
 
-Queued listeners use the same Queue system as jobs. This means retries, backoff, timeout, and delays work the same way.
+Queued listeners use the same Queue system as jobs. When an event is emitted, the listener is enqueued instead of running inline. Retries, backoff, timeout, and delays work the same way as jobs.
 
-```ts
-import { defineEvent, defineListener, registerListeners } from 'omni-svelte/events';
+## Quick start
 
-const orderPlaced = defineEvent<{ orderId: string }>('order.placed');
+    import { defineEvent, defineListener, registerListeners } from 'omni-svelte/events';
 
-const notifyWarehouse = defineListener({
-	name: 'notify-warehouse',
-	event: orderPlaced,
-	queue: 'default',
-	delay: '30s',
-	attempts: 3,
-	async handle({ data }) {
-		await notify(data.orderId);
-	}
-});
+    const orderPlaced = defineEvent<{ orderId: string }>('order.placed');
 
-registerListeners([notifyWarehouse]);
-```
+    const notifyWarehouse = defineListener({
+      name: 'notify-warehouse',
+      event: orderPlaced,
+      queue: 'default',
+      delay: '30s',
+      attempts: 3,
+      async handle({ data, event, meta }) {
+        await notify(data.orderId);
+      }
+    });
+
+    registerListeners([notifyWarehouse]);
 
 When `orderPlaced` is emitted, the listener is enqueued instead of running inline.
 
@@ -34,17 +34,14 @@ When `orderPlaced` is emitted, the listener is enqueued instead of running inlin
 
 Emit options are forwarded to queued listeners:
 
-```ts
-await emit(
-	orderPlaced,
-	{ orderId: 'o1' },
-	{
-		meta: { tenantId: 't1' },
-		id: 'order-placed:o1:notify-warehouse',
-		dedupeKey: 'order-placed:o1:notify-warehouse'
-	}
-);
-```
+    await emit(orderPlaced, { orderId: 'o1' }, {
+      meta: { tenantId: 't1' },
+      id: 'order-placed:o1:notify-warehouse',
+      dedupeKey: 'order-placed:o1:notify-warehouse',
+      tx
+    });
+
+Behavior:
 
 - `meta` is available as `ctx.meta` in the listener handler.
 - `id` / `dedupeKey` / `db` / `tx` are passed through to queue dispatch for queued listeners.
