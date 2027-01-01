@@ -42,8 +42,34 @@ once('app.started', () => {
 });
 ```
 
+## Emit options
+
+`emit()` accepts an optional options object for context and transactional flows:
+
+```ts
+await emit(
+	userRegistered,
+	{ email: 'a@b.com' },
+	{
+		meta: { tenantId: 't1', requestId: 'req_1' }
+	}
+);
+
+// Run after your transaction commits
+await emit(
+	userRegistered,
+	{ email: 'a@b.com' },
+	{
+		afterCommit: (run) => tx.onCommit(run)
+	}
+);
+```
+
+`meta` is passed to listeners as `ctx.meta`.
+
 ## Behavior
 
 - Listeners run in registration order.
 - Async listeners are awaited by `emit()`.
-- A failing listener is logged and does not prevent other listeners from running.
+- A failing listener is logged and does not prevent other listeners from running (best-effort).
+- `afterCommit` is app-controlled: Omni calls it with the emit callback; your app decides when to run it.

@@ -34,9 +34,14 @@ export function getNotificationsSchemaSQL(options: NotificationSchemaOptions = {
 	action_url ${text},
 	metadata ${text},
 	read_at ${timeNull},
-	created_at ${time}
+	created_at ${time},
+	meta ${text},
+	scope_tenant_id ${dialect === 'mysql' ? 'VARCHAR(191)' : 'TEXT'},
+	scope_org_id ${dialect === 'mysql' ? 'VARCHAR(191)' : 'TEXT'},
+	dedupe_key ${dialect === 'mysql' ? 'VARCHAR(191)' : 'TEXT'}
 )`.trim(),
-		`CREATE INDEX IF NOT EXISTS ${table}_notifiable_idx ON ${table} (notifiable_id, created_at)`
+		`CREATE INDEX IF NOT EXISTS ${table}_notifiable_idx ON ${table} (notifiable_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS ${table}_scope_idx ON ${table} (scope_tenant_id, scope_org_id, notifiable_id, created_at)`
 	];
 }
 

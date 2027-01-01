@@ -30,6 +30,26 @@ registerListeners([notifyWarehouse]);
 
 When `orderPlaced` is emitted, the listener is enqueued instead of running inline.
 
+## Context and idempotency
+
+Emit options are forwarded to queued listeners:
+
+```ts
+await emit(
+	orderPlaced,
+	{ orderId: 'o1' },
+	{
+		meta: { tenantId: 't1' },
+		id: 'order-placed:o1:notify-warehouse',
+		dedupeKey: 'order-placed:o1:notify-warehouse'
+	}
+);
+```
+
+- `meta` is available as `ctx.meta` in the listener handler.
+- `id` / `dedupeKey` / `db` / `tx` are passed through to queue dispatch for queued listeners.
+- Use `afterCommit` when the event should enqueue only after a DB transaction commits.
+
 ## Notes
 
 - Requires no extra queue setup in development (memory queue is default).

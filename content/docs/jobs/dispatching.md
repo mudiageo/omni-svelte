@@ -41,6 +41,36 @@ await resizeImage.dispatch(
 | `backoff`   | Retry delay/backoff strategy.                                                                           |
 | `timeout`   | Per-attempt timeout.                                                                                    |
 | `uniqueFor` | Skip enqueue if an identical job (same name + payload) is already pending/processing within the window. |
+| `id`        | Deterministic job id. If a job with this id already exists, the existing record is returned.            |
+| `dedupeKey` | Explicit deduplication key. Alias: `uniqueKey`. Use when payload identity is not the right dedupe key.  |
+| `meta`      | Arbitrary metadata/context carried with the job (for example `tenantId`, `requestId`, `actorId`).       |
+| `db` / `tx` | Database adapter/transaction handle to use for this enqueue (database driver).                          |
+
+### Idempotency and context
+
+Use `id` or `dedupeKey` when the caller may retry (webhooks, cron scans, after-commit hooks):
+
+```ts
+await sendWelcome.dispatch(
+	{ userId: user.id },
+	{
+		id: `welcome:${user.id}`,
+		dedupeKey: `welcome:${user.id}`,
+		meta: { tenantId: user.tenantId, requestId }
+	}
+);
+```
+
+When using the database driver, pass a transaction/adapter so the job write participates in your app transaction:
+
+```ts
+await db.transaction(async (tx) => {
+	await tx.insert(orders).values(order);
+	await sendReceipt.dispatch({ orderId: order.id }, { tx, dedupeKey: `receipt:${order.id}` });
+});
+```
+
+`meta` is persisted on the job record and available to handlers as `ctx.meta`.
 
 ## Bulk dispatch
 

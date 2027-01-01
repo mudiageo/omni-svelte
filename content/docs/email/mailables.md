@@ -28,10 +28,15 @@ await mail().send(welcomeEmail({ name: 'Mudia', email: 'm@example.com' }));
 ## Queue delivery
 
 ```ts
-await mail().later(welcomeEmail({ name: 'Mudia', email: 'm@example.com' }), { delay: '1m' });
+await mail().later(welcomeEmail({ name: 'Mudia', email: 'm@example.com' }), {
+	delay: '1m',
+	id: 'welcome:m@example.com',
+	dedupeKey: 'welcome:m@example.com',
+	meta: { tenantId: 't1' }
+});
 ```
 
-`later()` enqueues mail through `omni-svelte/queue`.
+`later()` enqueues mail through `omni-svelte/queue`. Queue options (`id`, `dedupeKey`, `delay`, `queue`, `meta`, `db`/`tx`) are forwarded to the queue dispatch.
 
 ## Auth emails
 

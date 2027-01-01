@@ -53,6 +53,12 @@ export interface DatabaseNotificationData {
 	metadata?: Record<string, any>;
 }
 
+export interface NotificationScope {
+	tenantId?: string;
+	orgId?: string;
+	[key: string]: unknown;
+}
+
 export interface NotificationRecord extends DatabaseNotificationData {
 	id: string;
 	type: string;
@@ -60,11 +66,15 @@ export interface NotificationRecord extends DatabaseNotificationData {
 	channels: NotificationChannel[];
 	readAt?: Date;
 	createdAt: Date;
+	meta?: Record<string, unknown>;
+	scope?: NotificationScope;
 }
 
 export interface NotificationContext<TInput, TUser> {
 	data: TInput;
 	user: TUser;
+	meta?: Record<string, unknown>;
+	scope?: NotificationScope;
 }
 
 export interface NotificationDef<TInput = void, TUser = any> {
@@ -243,6 +253,10 @@ async function deliverNotification<TInput, TUser>(
 		notificationId?: string;
 		skipChannels?: Set<NotificationChannel>;
 		throwOnFailure?: boolean;
+		meta?: Record<string, unknown>;
+		scope?: NotificationScope;
+		db?: any;
+		tx?: any;
 	} = {}
 ): Promise<NotificationRecord | null> {
 	let baseVia = (def.via ? def.via(user, input) : ['database']).filter(
@@ -275,7 +289,7 @@ async function deliverNotification<TInput, TUser>(
 
 	if (via.includes('database')) {
 		const data = def.database
-			? await def.database({ data: input, user })
+			? await def.database({ data: input, user, meta: opts.meta, scope: opts.scope })
 			: { title: def.name, type: def.name };
 		record = {
 			id: notificationId,
@@ -286,9 +300,11 @@ async function deliverNotification<TInput, TUser>(
 			body: data.body,
 			actionUrl: data.actionUrl,
 			metadata: data.metadata,
-			createdAt: new Date()
+			createdAt: new Date(),
+			...(opts.meta ? { meta: opts.meta } : {}),
+			...(opts.scope ? { scope: opts.scope } : {})
 		};
-		if (dbStore) await dbStore.save(record);
+		if (dbStore) await dbStore.save(record, { db: opts.tx ?? opts.db });
 		syncCache(record);
 		succeeded.add('database');
 	}
@@ -302,7 +318,7 @@ async function deliverNotification<TInput, TUser>(
 		} else {
 			tasks.push(
 				isolate('mail', async () => {
-					const msg = await def.mail!({ data: input, user });
+					const msg = await def.mail!({ data: input, user, meta: opts.meta, scope: opts.scope });
 					const to = msg.to ?? (user as any)?.email;
 					if (!to) throw new Error(`[omni:notification] '${def.name}' mail missing recipient`);
 					await sendMail({ to, subject: msg.subject, html: msg.html, text: msg.text });
@@ -319,7 +335,7 @@ async function deliverNotification<TInput, TUser>(
 		} else {
 			tasks.push(
 				isolate('sms', async () => {
-					const msg = await def.sms!({ data: input, user });
+					const msg = await def.sms!({ data: input, user, meta: opts.meta, scope: opts.scope });
 					const to = msg.to ?? (user as any)?.phone ?? 'unknown';
 					if (adapters.sms) await adapters.sms({ to, text: msg.text });
 					else console.log(`[omni:sms] to=${to} ${msg.text}`);
@@ -336,7 +352,7 @@ async function deliverNotification<TInput, TUser>(
 		} else {
 			tasks.push(
 				isolate('push', async () => {
-					const msg = await def.push!({ data: input, user });
+					const msg = await def.push!({ data: input, user, meta: opts.meta, scope: opts.scope });
 					if (adapters.push) await adapters.push(msg);
 					else console.log(`[omni:push] ${msg.title}${msg.body ? ` - ${msg.body}` : ''}`);
 				}).then((ok) => {
@@ -354,7 +370,7 @@ async function deliverNotification<TInput, TUser>(
 		} else {
 			tasks.push(
 				isolate('slack', async () => {
-					const msg = await def.slack!({ data: input, user });
+					const msg = await def.slack!({ data: input, user, meta: opts.meta, scope: opts.scope });
 					if (adapters.slack) {
 						await adapters.slack(msg);
 						return;
@@ -384,7 +400,7 @@ async function deliverNotification<TInput, TUser>(
 		} else {
 			tasks.push(
 				isolate('webhook', async () => {
-					const msg = await def.webhook!({ data: input, user });
+					const msg = await def.webhook!({ data: input, user, meta: opts.meta, scope: opts.scope });
 					if (adapters.webhook) {
 						await adapters.webhook(msg);
 						return;
@@ -418,6 +434,8 @@ interface DeliveryPayload {
 	input: any;
 	user: any;
 	notificationId: string;
+	meta?: Record<string, unknown>;
+	scope?: NotificationScope;
 }
 
 let deliveryJob: ReturnType<typeof defineJob<any, void>> | null = null;
@@ -432,7 +450,9 @@ function getDeliveryJob() {
 				await deliverNotification(def, payload.input, payload.user, {
 					notificationId: payload.notificationId,
 					skipChannels: deliveredChannels.get(payload.notificationId)?.channels,
-					throwOnFailure: true
+					throwOnFailure: true,
+					meta: payload.meta,
+					scope: payload.scope
 				});
 			}
 		});
@@ -440,20 +460,52 @@ function getDeliveryJob() {
 	return deliveryJob;
 }
 
+export interface NotifyOptions {
+	id?: string;
+	dedupeKey?: string;
+	meta?: Record<string, unknown>;
+	scope?: NotificationScope;
+	db?: any;
+	tx?: any;
+}
+
 export async function notify<TUser, TInput>(
 	user: TUser,
-	notification: BuiltNotification<TUser, TInput>
+	notification: BuiltNotification<TUser, TInput>,
+	options: NotifyOptions = {}
 ): Promise<NotificationRecord | null> {
 	const attempts = notificationConfig.attempts ?? 1;
-	if (attempts <= 1) return notification.run(user);
-	const notificationId = makeId();
+	const notificationId = options.id ?? options.dedupeKey ?? makeId();
+	if (attempts <= 1) {
+		const def = notificationDefs.get(notification.name);
+		if (!def) throw new Error(`No notification definition for '${notification.name}'`);
+		return deliverNotification(def as any, notification.input, user, {
+			notificationId,
+			meta: options.meta,
+			scope: options.scope,
+			db: options.db,
+			tx: options.tx
+		});
+	}
 	const job = await getDeliveryJob().dispatch(
-		{ name: notification.name, input: notification.input, user, notificationId } as DeliveryPayload,
+		{
+			name: notification.name,
+			input: notification.input,
+			user,
+			notificationId,
+			meta: options.meta,
+			scope: options.scope
+		} as DeliveryPayload,
 		{
 			attempts,
 			backoff: notificationConfig.backoff ?? 1000,
-			queue: notificationConfig.queue
-		}
+			queue: notificationConfig.queue,
+			...(options.id ? { id: options.id } : {}),
+			...(options.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
+			...(options.meta ? { meta: options.meta } : {}),
+			...(options.db ? { db: options.db } : {}),
+			...(options.tx ? { tx: options.tx } : {})
+		} as any
 	);
 	// Wait for the queue to finish all delivery attempts (including retries).
 	let lastStatus: string | undefined;
@@ -485,47 +537,75 @@ export async function notify<TUser, TInput>(
 notify.later = async <TUser, TInput>(
 	user: TUser,
 	notification: BuiltNotification<TUser, TInput>,
-	options?: { delay?: string | number; queue?: string }
+	options?: {
+		delay?: string | number;
+		queue?: string;
+		id?: string;
+		dedupeKey?: string;
+		meta?: Record<string, unknown>;
+		scope?: NotificationScope;
+		db?: any;
+		tx?: any;
+	}
 ) => {
-	const notificationId = makeId();
+	const notificationId = options?.id ?? options?.dedupeKey ?? makeId();
 	await getDeliveryJob().dispatch(
-		{ name: notification.name, input: notification.input, user, notificationId } as DeliveryPayload,
+		{
+			name: notification.name,
+			input: notification.input,
+			user,
+			notificationId,
+			meta: options?.meta,
+			scope: options?.scope
+		} as DeliveryPayload,
 		{
 			...options,
 			queue: options?.queue ?? notificationConfig.queue,
 			attempts: notificationConfig.attempts ?? 1,
-			backoff: notificationConfig.backoff
-		}
+			backoff: notificationConfig.backoff,
+			...(options?.id ? { id: options.id } : {}),
+			...(options?.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
+			...(options?.meta ? { meta: options.meta } : {}),
+			...(options?.db ? { db: options.db } : {}),
+			...(options?.tx ? { tx: options.tx } : {})
+		} as any
 	);
 };
 
-export function notificationsFor(userId: string) {
+export function notificationsFor(userId: string, scope?: NotificationScope) {
 	const id = String(userId);
-	const items = () => store.filter((n) => n.notifiableId === id);
+	const matchesScope = (n: NotificationRecord) => {
+		if (scope?.tenantId && n.scope?.tenantId !== scope.tenantId) return false;
+		if (scope?.orgId && n.scope?.orgId !== scope.orgId) return false;
+		return n.notifiableId === id;
+	};
+	const items = () => store.filter(matchesScope);
 	return {
 		async get() {
-			if (dbStore) return (await dbStore.list(id, { perPage: 1000 })).data;
+			if (dbStore) return (await dbStore.list(id, { perPage: 1000, scope })).data;
 			return items();
 		},
 		unread() {
 			return {
 				async get() {
-					if (dbStore) return (await dbStore.list(id, { unreadOnly: true, perPage: 1000 })).data;
+					if (dbStore)
+						return (await dbStore.list(id, { unreadOnly: true, perPage: 1000, scope })).data;
 					return items().filter((n) => !n.readAt);
 				},
 				async count() {
 					if (dbStore)
-						return (await dbStore.list(id, { unreadOnly: true, perPage: 1 })).unreadCount;
+						return (await dbStore.list(id, { unreadOnly: true, perPage: 1, scope })).unreadCount;
 					return items().filter((n) => !n.readAt).length;
 				}
 			};
 		},
 		async unreadCount() {
-			if (dbStore) return (await dbStore.list(id, { unreadOnly: true, perPage: 1 })).unreadCount;
+			if (dbStore)
+				return (await dbStore.list(id, { unreadOnly: true, perPage: 1, scope })).unreadCount;
 			return items().filter((n) => !n.readAt).length;
 		},
 		async paginate({ page = 1, perPage = 20 } = {}) {
-			if (dbStore) return dbStore.list(id, { page, perPage });
+			if (dbStore) return dbStore.list(id, { page, perPage, scope });
 			const all = items();
 			const total = all.length;
 			const start = (page - 1) * perPage;
@@ -546,32 +626,74 @@ export const notifications = {
 	for: notificationsFor
 };
 
-export async function markRead(notificationId: string): Promise<void> {
+export async function markRead(
+	notificationId: string,
+	options: { scope?: NotificationScope } = {}
+): Promise<void> {
 	if (dbStore) {
-		await dbStore.markRead(notificationId);
+		await dbStore.markRead(notificationId, options);
 		const cached = recentById.get(notificationId);
-		if (cached && !cached.readAt) recentById.set(notificationId, { ...cached, readAt: new Date() });
+		if (
+			cached &&
+			!cached.readAt &&
+			(!options.scope?.tenantId || cached.scope?.tenantId === options.scope.tenantId) &&
+			(!options.scope?.orgId || cached.scope?.orgId === options.scope.orgId)
+		)
+			recentById.set(notificationId, { ...cached, readAt: new Date() });
 		return;
 	}
-	const n = store.find((x) => x.id === notificationId);
+	const n = store.find(
+		(x) =>
+			x.id === notificationId &&
+			(!options.scope?.tenantId || x.scope?.tenantId === options.scope.tenantId) &&
+			(!options.scope?.orgId || x.scope?.orgId === options.scope.orgId)
+	);
 	if (n && !n.readAt) n.readAt = new Date();
 	const cached = recentById.get(notificationId);
-	if (cached && !cached.readAt) recentById.set(notificationId, { ...cached, readAt: new Date() });
+	if (
+		cached &&
+		!cached.readAt &&
+		(!options.scope?.tenantId || cached.scope?.tenantId === options.scope.tenantId) &&
+		(!options.scope?.orgId || cached.scope?.orgId === options.scope.orgId)
+	)
+		recentById.set(notificationId, { ...cached, readAt: new Date() });
 }
 
-export async function markAllRead(userId: string): Promise<void> {
+export async function markAllRead(
+	userId: string,
+	options: { scope?: NotificationScope } = {}
+): Promise<void> {
 	const id = String(userId);
 	if (dbStore) {
-		await dbStore.markAllRead(id);
+		await dbStore.markAllRead(id, options);
 		const now = new Date();
 		for (const [k, n] of recentById)
-			if (n.notifiableId === id && !n.readAt) recentById.set(k, { ...n, readAt: now });
+			if (
+				n.notifiableId === id &&
+				!n.readAt &&
+				(!options.scope?.tenantId || n.scope?.tenantId === options.scope.tenantId) &&
+				(!options.scope?.orgId || n.scope?.orgId === options.scope.orgId)
+			)
+				recentById.set(k, { ...n, readAt: now });
 		return;
 	}
 	const now = new Date();
-	for (const n of store) if (n.notifiableId === id && !n.readAt) n.readAt = now;
+	for (const n of store)
+		if (
+			n.notifiableId === id &&
+			!n.readAt &&
+			(!options.scope?.tenantId || n.scope?.tenantId === options.scope.tenantId) &&
+			(!options.scope?.orgId || n.scope?.orgId === options.scope.orgId)
+		)
+			n.readAt = now;
 	for (const [k, n] of recentById)
-		if (n.notifiableId === id && !n.readAt) recentById.set(k, { ...n, readAt: now });
+		if (
+			n.notifiableId === id &&
+			!n.readAt &&
+			(!options.scope?.tenantId || n.scope?.tenantId === options.scope.tenantId) &&
+			(!options.scope?.orgId || n.scope?.orgId === options.scope.orgId)
+		)
+			recentById.set(k, { ...n, readAt: now });
 }
 
 export function getNotificationStore(): readonly NotificationRecord[] {
