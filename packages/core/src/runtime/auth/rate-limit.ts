@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { cache } from '../../cache/index.js';
 import { RateLimitError } from '../../errors.js';
+import { parseDuration } from '../../utils/duration.js';
 
 export interface RateLimitConfig {
 	/**
@@ -20,30 +21,22 @@ export interface RateLimitConfig {
 
 /**
  * Parses a human-readable duration string into seconds.
- * Supports: s (seconds), m (minutes), h (hours), d (days).
+ * Supports: ms/s/m/h/d (or a number as seconds).
  */
 export function parseWindow(window: string | number): number {
-	if (typeof window === 'number') return window;
-
-	const match = window.match(/^(\d+)([smhd])$/);
-	if (!match) {
-		throw new Error(`Invalid rate limit window format: ${window}`);
+	if (typeof window === 'number') {
+		if (!Number.isFinite(window) || window <= 0)
+			throw new Error(`Invalid rate limit window: ${window}`);
+		return window;
 	}
-
-	const value = parseInt(match[1], 10);
-	const unit = match[2];
-
-	switch (unit) {
-		case 's':
-			return value;
-		case 'm':
-			return value * 60;
-		case 'h':
-			return value * 3600;
-		case 'd':
-			return value * 86400;
-		default:
-			throw new Error(`Invalid rate limit window format: ${window}`);
+	try {
+		const ms = parseDuration(window);
+		const seconds = Math.ceil(ms / 1000);
+		if (seconds <= 0) throw new Error(`Rate limit window must be at least 1 second: ${window}`);
+		return seconds;
+	} catch (err) {
+		if (err instanceof Error && err.message.startsWith('Rate limit window')) throw err;
+		throw new Error(`Invalid rate limit window format: ${window}`);
 	}
 }
 
@@ -88,7 +81,7 @@ export async function checkRateLimit(
 /**
  * Wrap a SvelteKit form or remote function handler with a rate limit.
  */
-export function rateLimit<TArgs extends any[], TReturn>(
+export function rateLimit<_TArgs extends any[], TReturn>(
 	config: RateLimitConfig,
 	handler: (data: any, event: RequestEvent) => TReturn | Promise<TReturn>
 ) {

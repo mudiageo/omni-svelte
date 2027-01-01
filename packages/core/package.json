@@ -91,6 +91,10 @@
 			"svelte": "./dist/queue/index.js",
 			"default": "./dist/queue/index.js"
 		},
+		"./queue/worker": {
+			"types": "./dist/queue/worker.d.ts",
+			"default": "./dist/queue/worker.js"
+		},
 		"./cache": {
 			"types": "./dist/cache/index.d.ts",
 			"svelte": "./dist/cache/index.js",
