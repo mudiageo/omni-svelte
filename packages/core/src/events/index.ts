@@ -24,6 +24,20 @@ export interface EventDef<TPayload = any> {
 export interface ListenerContext<TPayload = any> {
 	data: TPayload;
 	event: string;
+	meta?: Record<string, unknown>;
+}
+
+export interface EmitOptions {
+	meta?: Record<string, unknown>;
+	/** Queue/job id for queued listeners */
+	id?: string;
+	/** Dedupe key for queued listeners */
+	dedupeKey?: string;
+	/** DB/tx handle forwarded to queued listeners (when supported) */
+	tx?: unknown;
+	db?: unknown;
+	/** Run emit after an external transaction commits. */
+	afterCommit?: (fn: () => void | Promise<void>) => void | Promise<void>;
 }
 
 export interface ListenerOptions {
@@ -89,7 +103,11 @@ export function defineListener<TPayload = any>(def: ListenerDef<TPayload>): List
 			handle: async ({ data }: any) => {
 				const current = listenerDefs.get(jobName);
 				if (!current) return;
-				await current.handle({ data: (data as any).payload, event: (data as any).event });
+				await current.handle({
+					data: (data as any).payload,
+					event: (data as any).event,
+					meta: (data as any).meta
+				});
 			}
 		});
 		listenerJobs.set(jobName, job);
@@ -105,25 +123,27 @@ export function registerListeners(defs: Array<ListenerDef<any>>): () => void {
 			const jobName = listenerJobName(def);
 			defineListener(def); // ensures job exists and updates current def
 			const job = listenerJobs.get(jobName)!;
-			return on(name, async (payload) => {
-				await job.dispatch(
-					{ event: name, payload },
-					{
-						delay: def.delay,
-						queue: def.queue,
-						attempts: def.attempts,
-						backoff: def.backoff,
-						timeout: def.timeout
-					}
-				);
+			return on(name, async (payload: any, opts?: EmitOptions) => {
+				await job.dispatch({ event: name, payload, meta: opts?.meta }, {
+					delay: def.delay,
+					queue: def.queue,
+					attempts: def.attempts,
+					backoff: def.backoff,
+					timeout: def.timeout,
+					...(opts?.meta ? { meta: opts.meta } : {}),
+					...(opts?.id ? { id: opts.id } : {}),
+					...(opts?.dedupeKey ? { dedupeKey: opts.dedupeKey } : {}),
+					...(opts?.db ? { db: opts.db } : {}),
+					...(opts?.tx ? { tx: opts.tx } : {})
+				} as any);
 			});
 		}
 		// non-queued: ensure any stale queued registration does not hijack this name
 		const jobName = listenerJobName(def);
 		listenerDefs.delete(jobName);
 		listenerJobs.delete(jobName);
-		return on(name, async (payload) => {
-			await def.handle({ data: payload, event: name });
+		return on(name, async (payload: any, opts?: EmitOptions) => {
+			await def.handle({ data: payload, event: name, meta: opts?.meta });
 		});
 	});
 	return () => unsubs.forEach((s) => s.unsubscribe());
@@ -170,33 +190,66 @@ export function once<T = any>(
 	};
 }
 
+function isEmitOptions(value: unknown): value is EmitOptions {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+	const o = value as Record<string, unknown>;
+	return (
+		'meta' in o || 'id' in o || 'dedupeKey' in o || 'tx' in o || 'db' in o || 'afterCommit' in o
+	);
+}
+
 /** Emit an event. Supports typed event defs and string names. */
 export async function emit<TPayload>(
 	event: EventDef<TPayload>,
-	...args: TPayload extends void ? [] : [payload: TPayload]
+	...args: TPayload extends void
+		? [] | [options: EmitOptions]
+		: [payload: TPayload] | [payload: TPayload, options: EmitOptions]
 ): Promise<void>;
-export async function emit<T = any>(event: string, payload?: T): Promise<void>;
-export async function emit(event: EventDef<any> | string, payload?: any): Promise<void> {
+export async function emit<T = any>(
+	event: string,
+	payload?: T,
+	options?: EmitOptions
+): Promise<void>;
+export async function emit(
+	event: EventDef<any> | string,
+	payload?: any,
+	options?: EmitOptions
+): Promise<void> {
 	const name = eventName(event);
-	const eventListeners = listeners.get(name);
-	if (!eventListeners || eventListeners.size === 0) return;
-
-	for (const entry of [...eventListeners]) {
-		if (entry.once) {
-			// If another in-flight emission already consumed this once listener, skip it.
-			if (!eventListeners.has(entry)) continue;
-			eventListeners.delete(entry);
-		} else if (!eventListeners.has(entry)) {
-			// Listener was unsubscribed during an earlier handler.
-			continue;
-		}
-		try {
-			await entry.handler(payload);
-		} catch (error) {
-			console.error(`[omni] event handler error for '${name}':`, error);
-		}
+	let actualPayload = payload;
+	let opts = options;
+	// Support emit(eventDefWithoutPayload, options)
+	if (opts === undefined && isEmitOptions(payload)) {
+		opts = payload as EmitOptions;
+		actualPayload = undefined;
 	}
-	if (eventListeners.size === 0 && listeners.get(name) === eventListeners) listeners.delete(name);
+	const run = async () => {
+		const eventListeners = listeners.get(name);
+		if (!eventListeners || eventListeners.size === 0) return;
+
+		for (const entry of [...eventListeners]) {
+			if (entry.once) {
+				// If another in-flight emission already consumed this once listener, skip it.
+				if (!eventListeners.has(entry)) continue;
+				eventListeners.delete(entry);
+			} else if (!eventListeners.has(entry)) {
+				// Listener was unsubscribed during an earlier handler.
+				continue;
+			}
+			try {
+				await (entry.handler as any)(actualPayload, opts);
+			} catch (error) {
+				console.error(`[omni] event handler error for '${name}':`, error);
+			}
+		}
+		if (eventListeners.size === 0 && listeners.get(name) === eventListeners) listeners.delete(name);
+	};
+
+	if (opts?.afterCommit) {
+		await opts.afterCommit(run);
+		return;
+	}
+	await run();
 }
 
 /** Remove all listeners for an event (or all events) */
